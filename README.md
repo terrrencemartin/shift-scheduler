@@ -2,7 +2,9 @@
 
 An automatic scheduler that assigns people to shifts based on availability, coverage needs, and scheduling rules.
 
-> Status: minimal working version. Python + OR-Tools CP-SAT; runs on fake sample data.
+> Status: working first version. Two ways to run it:
+> - **Web app** (`web/`): worker profiles, busy-time calendars, travel buffers. Runs in the browser, standalone, no install.
+> - **Python command line** (`src/`): batch scheduling from CSV files with an OR-Tools optimizer.
 
 ## Goal
 
@@ -17,14 +19,15 @@ Replace manual shift scheduling with a tool that:
 
 ```
 shift-scheduler/
-├── app/           # Local web page with the shift-length slider (Streamlit)
+├── app/           # Streamlit page with the shift-length slider (Python version)
 ├── config/        # Scheduling rules and settings (see config/rules.example.yaml)
 ├── data/
 │   └── sample/    # Fake/anonymized sample data only — never real staff data
 ├── docs/          # Requirements, design notes, decisions
 ├── scripts/       # One-off utilities (imports, exports)
 ├── src/           # Scheduler source code
-└── tests/         # Tests
+├── tests/         # Tests (Python: pytest; web app: tests/web with node --test)
+└── web/           # Standalone web app: index.html + scheduler-core.js + app.js
 ```
 
 ## Docs
@@ -36,7 +39,39 @@ shift-scheduler/
 
 Staff names, availability, and contact info are personal data. Keep real data out of the repo — `data/` is gitignored except `data/sample/`.
 
-## Getting started
+## Web app (recommended for day-to-day use)
+
+Open `web/index.html` in a browser; no server or install needed. To get a single file you can email or put on a shared drive:
+
+```bash
+python3 scripts/build_standalone.py
+```
+
+That writes `dist/shift-scheduler.html`, which is gitignored. The same `web/` folder can also be hosted as a static site.
+
+- **Workers:** add or edit people, set a weekly hour limit, and pick preferred shift times (morning, midday, afternoon, evening).
+- **Busy times:** a weekly calendar per worker. Click to add a commitment with a label, start, end, on or off campus, and every week or this week only.
+- **Settings:** office hours, open days, spaces to staff, the average-shift-length slider, rules and priorities.
+- **Schedule:** builds the week, shows who works where and why, and lists any shift it could not fill with the reasons. It downloads CSVs and prints.
+
+Rules the web app never breaks:
+
+- No shift overlaps a busy time.
+- **Off-campus** commitments also block a travel buffer before and after (30 min by default, configurable). Example: off campus 10:00–11:00 means an earlier shift must end by 09:30 and the next can start at 11:30 at the earliest.
+- **On-campus** commitments block only their own time, so a shift can start right when class ends or end right when it starts.
+- No overlapping shifts, a minimum rest between shifts, and max hours per week.
+
+Soft goals, in priority order: fill every shift (always first), then preferred times, then shifts next to an on-campus class (one trip to campus), then even hours.
+
+**Privacy:** data lives only in that browser's local storage and is never uploaded. Use *Export data* / *Import data* to back it up or move it. Don't commit exported files with real names; `data/` is gitignored for that purpose.
+
+Web app tests (Node 18+):
+
+```bash
+node --test tests/web/*.test.js
+```
+
+## Python command line
 
 Requires Python 3.10+.
 
