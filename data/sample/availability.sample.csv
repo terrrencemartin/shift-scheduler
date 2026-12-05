@@ -1,0 +1,4 @@
+staff_id,name,role,day,available_from,available_to
+S001,Alex Sample,lead,Monday,09:00,17:00
+S002,Jordan Sample,staff,Monday,12:00,20:00
+S003,Taylor Sample,staff,Tuesday,08:00,14:00

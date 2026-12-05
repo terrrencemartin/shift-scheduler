@@ -1,0 +1,17 @@
+# Example scheduling rules. Copy to rules.yaml and edit (rules.yaml is gitignored).
+
+schedule:
+  period: weekly          # weekly | biweekly
+  week_starts_on: monday
+  timezone: America/Los_Angeles
+
+hard_rules:
+  max_hours_per_week: 20
+  min_rest_hours_between_shifts: 8
+  max_shift_length_hours: 8
+  respect_availability: true
+
+soft_rules:              # weights: higher = more important
+  fair_hours_distribution: 3
+  preferred_shifts: 2
+  avoid_back_to_back: 1
