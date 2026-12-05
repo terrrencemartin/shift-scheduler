@@ -155,11 +155,85 @@
     return 'evening';
   }
 
+  // ------------------------------------------------------------ staff (fixed schedules)
+
+  function isStaff(w) { return !!w && w.role === 'staff'; }
+
+  /**
+   * The fixed shifts of staff members for settings.weekStart's week: the same start
+   * and end on every selected workday, every week. Only editing the staff member
+   * changes them; the scheduler never moves them.
+   * staff worker: {role: 'staff', workDays: [0-6], workStart "HH:MM", workEnd "HH:MM", workSpace}
+   */
+  function staffShifts(workers, settings) {
+    const out = [];
+    const fallback = settings.spaces.length ? settings.spaces[0].name : '';
+    for (const w of workers) {
+      if (!isStaff(w)) continue;
+      let start, end;
+      try { start = toMin(w.workStart); end = toMin(w.workEnd); } catch (e) { continue; }
+      if (!(end > start)) continue;
+      const days = [...new Set((w.workDays || []).map(Number))].filter((d) => d >= 0 && d <= 6).sort();
+      for (const d of days) {
+        const date = addDays(settings.weekStart, d);
+        out.push({ id: `staff#${w.id}#${date}`, workerId: w.id, date, day: d, start, end,
+          space: w.workSpace || fallback, staff: true, band: bandOf(start, end, settings) });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Student shifts for one day and space once staff are counted.
+   * blocks: that day's demand blocks for the space (from the shift-length split, each
+   * with its headcount); staff: staff shifts on that day in that space.
+   * The remaining need (headcount minus staff present) is a step function over the day.
+   * It is peeled into layers (need >= 1, need >= 2, ...); each unbroken run of a layer
+   * is split into shifts near the target length, and identical pieces are merged into
+   * one shift with a higher headcount.
+   * Returns [{start, end, headcount}].
+   */
+  function studentPieces(blocks, staff, settings) {
+    const open = blocks[0].start, close = blocks[blocks.length - 1].end;
+    const clamp = (t) => Math.min(close, Math.max(open, t));
+    const pts = new Set([open, close]);
+    for (const b of blocks) { pts.add(b.start); pts.add(b.end); }
+    for (const x of staff) { pts.add(clamp(x.start)); pts.add(clamp(x.end)); }
+    const t = [...pts].sort((a, b) => a - b);
+    const segs = [];
+    for (let i = 0; i < t.length - 1; i++) {
+      const a = t[i], b = t[i + 1];
+      const block = blocks.find((x) => x.start <= a && b <= x.end);
+      const need = block ? block.headcount : 0;
+      const present = staff.filter((x) => x.start <= a && b <= x.end).length;
+      segs.push({ a, b, left: Math.max(0, need - present) });
+    }
+    const top = Math.max(0, ...segs.map((x) => x.left));
+    const pieces = new Map();
+    for (let k = 1; k <= top; k++) {
+      let i = 0;
+      while (i < segs.length) {
+        if (segs[i].left < k) { i++; continue; }
+        let j = i;
+        while (j + 1 < segs.length && segs[j + 1].left >= k) j++;
+        for (const [a, b] of splitDay(segs[i].a, segs[j].b, Number(settings.targetShiftHours), Number(settings.maxShiftHours), Number(settings.roundToMinutes))) {
+          const key = `${a}-${b}`;
+          pieces.set(key, (pieces.get(key) || 0) + 1);
+        }
+        i = j + 1;
+      }
+    }
+    return [...pieces].map(([key, n]) => { const [a, b] = key.split('-').map(Number); return { start: a, end: b, headcount: n }; })
+      .sort((x, y) => x.start - y.start || x.end - y.end);
+  }
+
   /**
    * volume (optional): a call-volume profile from aggregateCalls(). When present and
    * enabled, the headcount of settings.callVolume.space follows expected calls.
+   * staff (optional): staff shifts from staffShifts(). Their hours count toward each
+   * space's need first; the shifts returned are what students still have to cover.
    */
-  function generateShifts(settings, volume) {
+  function generateShifts(settings, volume, staff) {
     const blocks = dayBlocks(settings);
     const cv = settings.callVolume || defaultCallVolumeSettings();
     const useVolume = !!(volume && cv.enabled);
@@ -190,7 +264,36 @@
         });
       });
     }
-    return shifts;
+    if (!staff || !staff.length) return shifts;
+    // count staff first: replace each day/space's blocks with what students still need
+    const out = [];
+    for (let d = 0; d < 7; d++) {
+      settings.spaces.forEach((space, si) => {
+        const blocks = shifts.filter((x) => x.day === d && x.space === space.name);
+        if (!blocks.length) return;
+        const here = staff.filter((x) => x.day === d && x.space === space.name && x.start < blocks[blocks.length - 1].end && x.end > blocks[0].start);
+        if (!here.length) { out.push(...blocks); return; }
+        for (const piece of studentPieces(blocks, here, settings)) {
+          const shift = {
+            id: `${blocks[0].date}#${si}#${piece.start}-${piece.end}`,
+            date: blocks[0].date,
+            day: d,
+            start: piece.start,
+            end: piece.end,
+            space: space.name,
+            headcount: piece.headcount,
+            band: bandOf(piece.start, piece.end, settings),
+            afterStaff: true,
+          };
+          if (loads) shift.dayLoad = loads[d].label;
+          if (useVolume && space.name === cv.space) {
+            shift.expectedCallsPerHour = Math.round(expectedCallsPerHour(volume, d, piece.start, piece.end) * 10) / 10;
+          }
+          out.push(shift);
+        }
+      });
+    }
+    return out;
   }
 
   // ------------------------------------------------------------ call volume (Zoom export)
@@ -729,7 +832,11 @@
    */
   function solve(workers, settings, options) {
     const opts = Object.assign({ seed: 1, shifts: null, volume: null }, options || {});
-    const ctx = prepare(workers, settings, opts.shifts, opts.volume);
+    settings = normalizeSettings(settings);
+    const staff = staffShifts(workers, settings);
+    const students = workers.filter((w) => !isStaff(w));
+    const shifts = opts.shifts || generateShifts(settings, opts.volume, staff);
+    const ctx = prepare(students, settings, shifts, opts.volume);
     const restarts = Math.max(1, Number(opts.restarts || ctx.settings.restarts) || 1);
     let best = null, bestScore = null;
     for (let r = 0; r < restarts; r++) {
@@ -742,6 +849,14 @@
     }
     const result = summarize(best, bestScore);
     result.dayLoads = opts.volume ? classifyDays(opts.volume, ctx.settings) : null;
+    // staff go on the calendar as entered; they count toward coverage but are never moved
+    result.staffShifts = staff;
+    for (const w of workers) if (isStaff(w)) result.hours[w.id] = 0;
+    for (const x of staff) result.hours[x.workerId] = round2(result.hours[x.workerId] + (x.end - x.start) / 60);
+    result.stats.staffShifts = staff.length;
+    result.stats.staffHours = round2(staff.reduce((h, x) => h + (x.end - x.start) / 60, 0));
+    // the demand before staff, so the audit can re-check the coverage arithmetic
+    result.demand = opts.shifts ? null : generateShifts(ctx.settings, opts.volume);
     return result;
   }
 
@@ -802,6 +917,43 @@
       const hrs = list.reduce((h, s) => h + (s.end - s.start) / 60, 0);
       if (hrs > weeklyCap(w, settings) + 1e-9) problems.push(`${w.name}: ${hrs}h is over the weekly limit`);
     }
+    for (const a of result.assignments) {
+      if (isStaff(wById.get(a.workerId))) problems.push(`staff member ${wById.get(a.workerId).name} was given a student shift`);
+    }
+    // staff schedules must be exactly what was entered
+    const expected = staffShifts(workers, settings);
+    const got = result.staffShifts || [];
+    const key = (x) => `${x.workerId}|${x.date}|${x.start}|${x.end}|${x.space}`;
+    const gotKeys = new Set(got.map(key)), wantKeys = new Set(expected.map(key));
+    for (const x of expected) if (!gotKeys.has(key(x))) problems.push(`staff shift missing or moved: ${wById.get(x.workerId).name} ${shiftLabel(x)}`);
+    for (const x of got) if (!wantKeys.has(key(x))) problems.push(`unexpected staff shift: ${shiftLabel(x)}`);
+    // staff + student spots must equal the need at every moment (no gap, no double count)
+    if (result.demand) {
+      const groups = new Map();
+      for (const x of result.demand) {
+        const k = `${x.day}|${x.space}`;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(x);
+      }
+      for (const [k, blocks] of groups) {
+        const [day, space] = [Number(k.split('|')[0]), k.slice(k.indexOf('|') + 1)];
+        const mine = (list) => list.filter((x) => x.day === day && x.space === space);
+        const staffHere = mine(got), studentsHere = mine(result.shifts);
+        const pts = new Set();
+        for (const x of [...blocks, ...staffHere, ...studentsHere]) { pts.add(x.start); pts.add(x.end); }
+        const t = [...pts].sort((a, b) => a - b);
+        for (let i = 0; i < t.length - 1; i++) {
+          const a = t[i], b = t[i + 1];
+          const cover = (x) => x.start <= a && b <= x.end;
+          const need = blocks.filter(cover).reduce((n, x) => n + x.headcount, 0);
+          const staffN = staffHere.filter(cover).length;
+          const spots = studentsHere.filter(cover).reduce((n, x) => n + x.headcount, 0);
+          if (spots !== Math.max(0, need - staffN)) {
+            problems.push(`${DAY_NAMES[day].slice(0, 3)} ${fmtRange(a, b)} ${space}: needs ${need}, staff ${staffN}, student spots ${spots}`);
+          }
+        }
+      }
+    }
     return problems;
   }
 
@@ -812,6 +964,7 @@
     parseCsv, findHeaderRow, detectColumns, parseTimestamp, parseClock, aggregateCalls,
     expectedCallsPerHour, staffForCalls, classifyDays,
     splitDay, dayBlocks, bandOf, generateShifts, shiftLabel,
+    isStaff, staffShifts, studentPieces,
     occurrences, describeCommitment, busyConflict, nearClass, weeklyCap,
     solve, audit,
   };

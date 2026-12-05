@@ -177,7 +177,10 @@
 
   /* ---------------------------------------------------------------- workers */
   .workers-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: var(--s-6); align-items: start; }
-  .worker-list { display: grid; gap: var(--s-2); }
+  .worker-list { display: grid; gap: var(--s-2); align-content: start; }
+  .worker-list .list-head { font-size: 16px; margin: var(--s-3) 0 0; display: flex; gap: var(--s-2); align-items: baseline; }
+  .worker-list .list-head:first-child { margin-top: 0; }
+  .worker-list > p { margin: 0; }
   .worker-list button.item { text-align: left; border: 1px solid var(--line); background: var(--bg); border-radius: var(--r-md); padding: var(--s-3) var(--s-4); cursor: pointer;
     display: grid; gap: 2px; transition: transform 120ms var(--ease), border-color 120ms var(--ease); }
   @media (hover: hover) and (pointer: fine) {
@@ -236,6 +239,7 @@
   td.unfilled { background: var(--error-soft); color: var(--error); }
   .person + .person { margin-top: var(--s-2); }
   .badge { display: inline-block; font-size: var(--t-label); font-weight: 500; padding: 0 6px; border-radius: 5px; margin: 2px 4px 0 0; white-space: nowrap; background: var(--tint); }
+  .badge.staff { background: var(--ink); color: var(--bg); }
   details summary { cursor: pointer; font-size: var(--t-small); font-weight: 500; }
   details ul { margin: var(--s-2) 0 0; padding-left: 18px; font-size: var(--t-small); }
   .empty { text-align: center; padding: var(--s-8) var(--s-5); color: var(--ink); }

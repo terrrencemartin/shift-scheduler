@@ -55,6 +55,7 @@ Fill in each section; anything unknown goes under Open questions.
 - **Availability source:** a Google Form/Sheet, exported as CSV.
 - **Office:** open 07:30–18:00, Monday–Friday. Two spaces, Call Center and Walk-in, each staffed all day.
 - **Shift length:** adjustable average, via the slider in the app or `--shift-hours`.
+- **Staff and students (web app):** staff have fixed weekly hours (workdays, start, end, space) entered once and changed only by editing them. They are placed first and count toward each space's need; students get generated shifts for what is left, respecting busy times, travel buffers, preferred times and nearness to class. Time no student can cover is flagged open.
 
 ## Open questions
 
@@ -67,3 +68,5 @@ Fill in each section; anything unknown goes under Open questions.
 - Does either space need a specific role or skill (e.g. phones for the Call Center)?
 - Should preferences be by time of day/weekday ("mornings") instead of by shift id? Shift ids change when the shift length changes.
 - Partial-day time off (e.g. an appointment 14:00–16:00)?
+- Staff time off: is a one-week exception needed (e.g. a staff member on leave), or is editing their hours and changing them back enough?
+- Short gaps left by staff hours (e.g. 07:30–08:00): schedule a short student shift (current behaviour), or have staff adjust?

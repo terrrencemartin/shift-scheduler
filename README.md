@@ -51,10 +51,14 @@ That writes `dist/shift-scheduler.html`, which is gitignored. The same `web/` fo
 
 The app works fully offline. Its two typefaces (Funnel Display and Funnel Sans, under the SIL Open Font License, in `web/fonts/`) ship with it, and the build embeds them in the single file, so nothing is fetched from the internet.
 
-- **Workers:** add or edit people, set a weekly hour limit, and pick preferred shift times (morning, midday, afternoon, evening).
+- **Workers** come in two roles:
+  - **Staff:** pick their workdays and enter a start and end time once, plus the space they work in. Those hours repeat on every selected day, every week. Rebuilding the schedule never changes them; only editing the staff member does.
+  - **Students:** set a weekly hour limit and preferred shift times (morning, midday, afternoon, evening).
 - **Busy times:** a weekly calendar per worker. Click to add a commitment with a label, start, end, on or off campus, and every week or this week only.
 - **Settings:** office hours, open days, spaces to staff, the average-shift-length slider, rules and priorities.
-- **Schedule:** builds the week, shows who works where and why, and lists any shift it could not fill with the reasons. It downloads CSVs and prints.
+- **Schedule:** places staff hours first and counts them toward what each space needs. It then generates student shifts for the time still uncovered, keeping each student's busy times and travel buffers and favouring preferred times and shifts next to on-campus classes. Any time no student can cover is marked **open**, with the reasons. It downloads CSVs and prints.
+
+  Example: the desk needs two people from 9:00 to 12:00 and a staff member works those hours, so one student shift is created for 9:00–12:00. If no student is free, that shift shows as open.
 - **Call volume:** upload a Zoom call-log export (CSV). The app averages calls by weekday and hour, labels days **busy** or **slow**, and sets how many people the Call Center needs on each shift. The formula is expected calls per hour ÷ calls one person handles, kept between a min and max.
 
 ### Call volume from Zoom

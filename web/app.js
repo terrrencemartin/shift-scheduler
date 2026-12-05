@@ -19,7 +19,7 @@
   let state = load();
   let result = null;
   let stale = true;
-  const ui = { tab: 'workers', selected: state.workers[0] ? state.workers[0].id : null, form: null, formError: '', upload: null };
+  const ui = { tab: 'workers', selected: state.workers[0] ? state.workers[0].id : null, form: null, formError: '', staffError: '', upload: null };
 
   function todayMonday() {
     const d = new Date();
@@ -62,9 +62,15 @@
     settings.weekStart = C.mondayOf(validDate(settings.weekStart) ? settings.weekStart : todayMonday());
     settings.openDays = (settings.openDays || []).map(Number).filter((d) => d >= 0 && d <= 6);
     const bands = C.BANDS.map((b) => b.key);
+    const spaceNames = settings.spaces.map((sp) => sp.name);
     const workers = data.workers.map((w) => ({
       id: String(w.id || uid()),
       name: String(w.name || 'Unnamed').slice(0, 80),
+      role: w.role === 'staff' ? 'staff' : 'student',
+      workDays: [...new Set((Array.isArray(w.workDays) ? w.workDays : [0, 1, 2, 3, 4]).map(Number))].filter((d) => d >= 0 && d <= 6).sort(),
+      workStart: validTime(w.workStart) ? w.workStart : '09:00',
+      workEnd: validTime(w.workEnd) && (!validTime(w.workStart) || C.toMin(w.workEnd) > C.toMin(w.workStart)) ? w.workEnd : '17:00',
+      workSpace: spaceNames.includes(w.workSpace) ? w.workSpace : (spaceNames[0] || ''),
       maxHoursPerWeek: Number(w.maxHoursPerWeek) > 0 ? Number(w.maxHoursPerWeek) : null,
       preferredTimes: (Array.isArray(w.preferredTimes) ? w.preferredTimes : []).filter((b) => bands.includes(b)),
       commitments: (Array.isArray(w.commitments) ? w.commitments : [])
@@ -122,12 +128,15 @@
     const s = C.defaultSettings(state.settings.weekStart);
     const wk = (day, start, end, location, label) => ({ id: uid(), label, day, start, end, location, repeat: 'weekly', date: null });
     const once = (day, start, end, location, label) => ({ id: uid(), label, day, start, end, location, repeat: 'once', date: C.addDays(s.weekStart, day) });
-    const w = (name, preferredTimes, commitments, maxHoursPerWeek = null) => ({ id: uid(), name, preferredTimes, commitments, maxHoursPerWeek });
+    const w = (name, preferredTimes, commitments, maxHoursPerWeek = null) => newWorker('student', { name, preferredTimes, commitments, maxHoursPerWeek });
+    const staffer = (name, workDays, workStart, workEnd, workSpace) => newWorker('staff', { name, workDays, workStart, workEnd, workSpace });
     return {
       version: 1,
       settings: s,
       callVolume: sampleVolume(),
       workers: [
+        staffer('Pat Sample', [0, 1, 2, 3, 4], '07:30', '11:30', 'Walk-in'),
+        staffer('Lee Sample', [0, 3], '10:00', '14:00', 'Call Center'),
         w('Alex Sample', ['morning'], [wk(1, '13:00', '14:15', 'on', 'Biology class'), wk(3, '13:00', '14:15', 'on', 'Biology class')]),
         w('Jordan Sample', ['afternoon'], [wk(0, '11:30', '12:45', 'on', 'Statistics lecture'), wk(2, '11:30', '12:45', 'on', 'Statistics lecture'), wk(4, '08:00', '12:00', 'off', 'Part-time job')]),
         w('Taylor Sample', ['morning'], [wk(2, '13:00', '16:00', 'on', 'Chemistry lab'), once(3, '10:00', '11:00', 'off', "Doctor's appointment")]),
@@ -147,6 +156,25 @@
     return String(v == null ? '' : v).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   }
   function worker(id) { return state.workers.find((w) => w.id === id); }
+  function newWorker(role, extra = {}) {
+    return Object.assign({
+      id: uid(), name: role === 'staff' ? `Staff ${state.workers.length + 1}` : `Student ${state.workers.length + 1}`, role,
+      maxHoursPerWeek: null, preferredTimes: [], commitments: [],
+      workDays: [0, 1, 2, 3, 4], workStart: '09:00', workEnd: '17:00', workSpace: state.settings.spaces[0] ? state.settings.spaces[0].name : '',
+    }, extra);
+  }
+  const isStaff = (w) => C.isStaff(w);
+  /** "Mon, Wed, Fri" or "Mon–Fri" */
+  function daysText(days) {
+    const d = [...days].sort((a, b) => a - b);
+    if (!d.length) return 'no days';
+    const run = d.every((x, i) => i === 0 || x === d[i - 1] + 1);
+    const n = (i) => C.DAY_NAMES[i].slice(0, 3);
+    return run && d.length > 2 ? `${n(d[0])}–${n(d[d.length - 1])}` : d.map(n).join(', ');
+  }
+  function staffHoursPerWeek(w) {
+    try { return Math.max(0, (C.toMin(w.workEnd) - C.toMin(w.workStart)) / 60) * w.workDays.length; } catch (e) { return 0; }
+  }
   function dayLabel(date) {
     const d = new Date(`${date}T00:00:00Z`);
     return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -199,33 +227,82 @@
   }
 
   const PAGE_HEADS = {
-    workers: ['Workers', 'Each person’s preferred shift times and the week’s classes and appointments. Shifts are never placed over a busy time.'],
+    workers: ['Workers', 'Staff keep the same hours every week. Students get shifts around their classes and appointments, never over a busy time.'],
     settings: ['Settings', 'Office hours, the spaces to staff, how long shifts run and the rules every schedule keeps.'],
     volume: ['Call volume', 'Import a Zoom call log to see busy and slow days and staff the call center to match.'],
-    schedule: ['Schedule', 'Who works each shift this week, and why any shift is still open.'],
+    schedule: ['Schedule', 'Staff hours first, then student shifts for what is left, and why any time is still open.'],
   };
 
   // ---- workers tab
 
   function renderWorkers() {
-    const list = state.workers.map((w) => `
+    const card = (w) => isStaff(w) ? `
+      <button class="item" data-action="select-worker" data-id="${esc(w.id)}" aria-current="${w.id === ui.selected}">
+        <div class="who">${esc(w.name)}</div>
+        <div class="small">${esc(daysText(w.workDays))} · ${esc(w.workStart)}–${esc(w.workEnd)}</div>
+        <div class="small muted">${esc(w.workSpace)} · ${hours(staffHoursPerWeek(w))} a week</div>
+      </button>` : `
       <button class="item" data-action="select-worker" data-id="${esc(w.id)}" aria-current="${w.id === ui.selected}">
         <div class="who">${esc(w.name)}</div>
         <div>${w.preferredTimes.map((b) => `<span class="tag">${esc(b)}</span>`).join('') || '<span class="small muted">no preferred times</span>'}</div>
         <div class="small muted">${w.commitments.length} busy time${w.commitments.length === 1 ? '' : 's'}</div>
-      </button>`).join('');
+      </button>`;
+    const staffList = state.workers.filter(isStaff), students = state.workers.filter((w) => !isStaff(w));
+    const list = `
+      <h2 class="list-head">Staff <span class="muted small">${staffList.length}</span></h2>
+      ${staffList.map(card).join('') || '<p class="small muted">Staff work the same hours every week. They are placed first.</p>'}
+      <button class="btn" data-action="add-staff">Add staff member</button>
+      <h2 class="list-head">Students <span class="muted small">${students.length}</span></h2>
+      ${students.map(card).join('') || '<p class="small muted">Students get generated shifts around their busy times.</p>'}`;
     const w = worker(ui.selected);
     return `
       <div class="workers-layout">
         <div class="worker-list">
           ${list}
-          <button class="btn" data-action="add-worker">Add worker</button>
+          <button class="btn" data-action="add-worker">Add student</button>
         </div>
-        <div class="stack">${w ? renderWorkerEditor(w) : `<div class="card empty"><p><b>No workers yet.</b></p><p>Add a worker, or open <b>Data</b> and load the sample to try it with made-up people.</p></div>`}</div>
+        <div class="stack">${w ? renderWorkerEditor(w) : `<div class="card empty"><p><b>No workers yet.</b></p><p>Add a staff member or a student, or open <b>Data</b> and load the sample to try it with made-up people.</p></div>`}</div>
+      </div>`;
+  }
+
+  function roleSwitch(w) {
+    const opt = (role, label) => `<label class="chip"><input type="radio" name="role" data-action="set-role" value="${role}" ${w.role === role ? 'checked' : ''}>${label}</label>`;
+    return `<div class="field"><span id="role-label">Role</span><div class="chips" role="radiogroup" aria-labelledby="role-label">${opt('student', 'Student')}${opt('staff', 'Staff')}</div></div>`;
+  }
+
+  function renderStaffEditor(w) {
+    const s = state.settings;
+    const days = C.DAY_NAMES.map((n, i) => `<label class="chip"><input type="checkbox" data-action="toggle-workday" data-day="${i}" ${w.workDays.includes(i) ? 'checked' : ''}>${n.slice(0, 3)}</label>`).join('');
+    const spaces = s.spaces.map((sp) => `<option ${sp.name === w.workSpace ? 'selected' : ''}>${esc(sp.name)}</option>`).join('');
+    const closed = w.workDays.filter((d) => !s.openDays.includes(d));
+    return `
+      <div class="card">
+        <div class="row">
+          <label class="field" style="flex:1;min-width:200px"><span>Name</span>
+            <input type="text" data-field="worker-name" value="${esc(w.name)}" maxlength="80"></label>
+          ${roleSwitch(w)}
+          <button class="btn danger" data-action="delete-worker">Delete staff member</button>
+        </div>
+      </div>
+      <div class="card stack">
+        <h2>Regular hours</h2>
+        <div class="field"><span id="workdays-label">Workdays</span>
+          <div class="chips" role="group" aria-labelledby="workdays-label">${days}</div></div>
+        <div class="row">
+          <label class="field"><span>Starts</span><input type="time" data-field="work-start" value="${esc(w.workStart)}" step="900"></label>
+          <label class="field"><span>Ends</span><input type="time" data-field="work-end" value="${esc(w.workEnd)}" step="900"></label>
+          <label class="field"><span>Works in</span><select data-field="work-space">${spaces}</select></label>
+        </div>
+        ${ui.staffError ? `<p class="error" role="alert">${esc(ui.staffError)}</p>` : ''}
+        <p class="note">${hours(staffHoursPerWeek(w))} a week: ${esc(w.workStart)}–${esc(w.workEnd)} on ${esc(daysText(w.workDays))}, every week.
+          These hours go on the schedule first and count toward the people ${esc(w.workSpace)} needs; students fill what is left.
+          Rebuilding the schedule never changes them. Only an edit here does.</p>
+        ${closed.length ? `<p class="note">The office is closed on ${esc(daysText(closed))}, so those hours show on the schedule but cover nothing.</p>` : ''}
       </div>`;
   }
 
   function renderWorkerEditor(w) {
+    if (isStaff(w)) return renderStaffEditor(w);
     const s = state.settings;
     const hint = BAND_HINT(s);
     const prefs = C.BANDS.map((b) => `
@@ -238,7 +315,8 @@
             <input type="text" data-field="worker-name" value="${esc(w.name)}" maxlength="80"></label>
           <label class="field"><span>Weekly hour limit</span>
             <input type="number" min="1" step="0.5" data-field="worker-max" value="${w.maxHoursPerWeek || ''}" placeholder="default ${esc(s.maxHoursPerWeek)}"></label>
-          <button class="btn danger" data-action="delete-worker">Delete worker</button>
+          ${roleSwitch(w)}
+          <button class="btn danger" data-action="delete-worker">Delete student</button>
         </div>
         <p class="small muted" style="margin:6px 0 0">Leave the hour limit blank to use the default of ${esc(s.maxHoursPerWeek)}h. A personal limit can only be lower.</p>
       </div>
@@ -613,19 +691,26 @@
 
     const problems = result.problems.length
       ? `<div class="banner bad" role="alert"><b>Rule check failed.</b> This is a bug; please don't use this schedule.<ul>${result.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>` : '';
+    const openSpots = result.unfilled.reduce((n, u) => n + u.missing, 0);
     const banner = result.unfilled.length
-      ? `<div class="banner warn">${result.unfilled.length} shift${result.unfilled.length === 1 ? '' : 's'} could not be filled without breaking a rule. Reasons are below.</div>`
-      : '<div class="banner ok">Every shift is covered.</div>';
+      ? `<div class="banner warn">${openSpots} student spot${openSpots === 1 ? '' : 's'} could not be filled without breaking a rule, so that time is not covered. It is marked <b>open</b> below with the reasons.</div>`
+      : '<div class="banner ok">Every hour is covered.</div>';
 
-    const days = [...new Set(result.shifts.map((x) => x.date))];
+    const staffAll = result.staffShifts || [];
+    const days = [...new Set([...result.shifts, ...staffAll].map((x) => x.date))].sort();
     const grid = days.map((date) => {
       const shifts = result.shifts.filter((x) => x.date === date);
-      const times = [...new Set(shifts.map((x) => `${x.start}-${x.end}`))];
-      const rows = times.map((t) => {
-        const [a, b] = t.split('-').map(Number);
+      const staffToday = staffAll.filter((x) => x.date === date);
+      const times = [...new Set([...staffToday, ...shifts].map((x) => `${x.start}-${x.end}`))]
+        .map((t) => t.split('-').map(Number)).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+      const rows = times.map(([a, b]) => {
         const cells = s.spaces.map((sp) => {
           const sh = shifts.find((x) => x.space === sp.name && x.start === a && x.end === b);
-          if (!sh) return '<td></td>';
+          const staffHere = staffToday.filter((x) => x.space === sp.name && x.start === a && x.end === b).map((x) => {
+            const w = worker(x.workerId);
+            return `<div class="person"><span class="who">${esc(w ? w.name : x.workerId)}</span><div><span class="badge staff" title="Fixed staff hours; rebuilding never changes them">Staff</span></div></div>`;
+          }).join('');
+          if (!sh) return staffHere ? `<td>${staffHere}</td>` : '<td></td>';
           const entry = byShift.get(sh.id);
           const people = entry.people.map((p) => {
             const w = worker(p.workerId);
@@ -634,10 +719,10 @@
           }).join('');
           const u = unfilledById.get(sh.id);
           if (u) {
-            return `<td class="unfilled">${people}<strong>${u.missing} open</strong>${demandNote(sh)}
+            return `<td class="unfilled">${staffHere}${people}<strong>${u.missing} open</strong>${demandNote(sh)}
               <details><summary>Why?</summary><ul>${u.reasons.map((r) => `<li><b>${esc(r.name)}</b>: ${esc(r.reason)}</li>`).join('')}</ul></details></td>`;
           }
-          return `<td>${people}${demandNote(sh)}</td>`;
+          return `<td>${staffHere}${people}${demandNote(sh)}</td>`;
         }).join('');
         return `<tr><th scope="row" style="white-space:nowrap">${C.fmtRange(a, b)}</th>${cells}</tr>`;
       }).join('');
@@ -646,7 +731,12 @@
         <table><thead><tr><th style="width:92px"></th>${s.spaces.map((sp) => `<th>${esc(sp.name)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
     }).join('');
 
-    const people = state.workers.map((w) => {
+    const byName = (x, y) => Number(isStaff(y)) - Number(isStaff(x)) || 0;
+    const people = state.workers.slice().sort(byName).map((w) => {
+      if (isStaff(w)) {
+        const list = staffAll.filter((x) => x.workerId === w.id).map((x) => `${dayLabel(x.date)} ${C.fmtRange(x.start, x.end)} ${esc(x.space)}`).join('<br>');
+        return `<tr><td class="who">${esc(w.name)} <span class="badge staff">Staff</span></td><td>${hours(result.hours[w.id] || 0)} <span class="small muted">fixed</span></td><td>${list || '<span class="muted">—</span>'}</td></tr>`;
+      }
       const mine = result.assignments.filter((a) => a.workerId === w.id).map((a) => ({ a, sh: byShift.get(a.shiftId).shift }));
       const limit = C.weeklyCap(w, s);
       const list = mine.map(({ a, sh }) => `${dayLabel(sh.date)} ${C.fmtRange(sh.start, sh.end)} ${sh.space}${a.notes.length ? ` <span class="small muted">(${esc(a.notes.join('; '))})</span>` : ''}`).join('<br>');
@@ -665,10 +755,11 @@
         </div>
         ${problems}${banner}
         <div class="stats">
-          <div class="stat"><div class="num">${st.filled}/${st.slots}</div><div class="muted">spots filled</div></div>
+          <div class="stat"><div class="num">${hours(st.staffHours || 0)}</div><div class="muted">staff hours placed first</div></div>
+          <div class="stat"><div class="num">${st.filled}/${st.slots}</div><div class="muted">student spots filled</div></div>
           <div class="stat"><div class="num">${st.preferredTimeMet}</div><div class="muted">shifts at a preferred time</div></div>
           <div class="stat"><div class="num">${st.nextToClass}</div><div class="muted">shifts next to a class</div></div>
-          <div class="stat"><div class="num">${hours(st.hoursSpread)}</div><div class="muted">gap between most and fewest hours</div></div>
+          <div class="stat"><div class="num">${hours(st.hoursSpread)}</div><div class="muted">gap between students’ most and fewest hours</div></div>
         </div>
         <h2>Week of ${esc(longDayLabel(s.weekStart))}</h2>
         <div class="days">${grid}</div>
@@ -680,20 +771,28 @@
   function exportRows(kind) {
     const byId = new Map(result.shifts.map((x) => [x.id, x]));
     const name = (id) => (worker(id) || { name: id }).name;
+    const staffRows = result.staffShifts || [];
+    const order = (x, y) => x.date.localeCompare(y.date) || x.start.localeCompare(y.start) || x.space.localeCompare(y.space);
     if (kind === 'shifts') {
-      return result.shifts.map((sh) => {
+      const staff = staffRows.map((x) => ({ date: x.date, day: C.DAY_NAMES[x.day], start: C.fmt(x.start), end: C.fmt(x.end), space: x.space,
+        type: 'staff', needed: 1, assigned: 1, people: name(x.workerId), status: 'STAFF (FIXED)' }));
+      const students = result.shifts.map((sh) => {
         const ppl = result.assignments.filter((a) => a.shiftId === sh.id);
         return { date: sh.date, day: C.DAY_NAMES[sh.day], start: C.fmt(sh.start), end: C.fmt(sh.end), space: sh.space,
-          needed: sh.headcount, assigned: ppl.length, people: ppl.map((a) => name(a.workerId)).join('; '),
+          type: 'student', needed: sh.headcount, assigned: ppl.length, people: ppl.map((a) => name(a.workerId)).join('; '),
           status: ppl.length < sh.headcount ? 'UNFILLED' : 'FILLED' };
       });
+      return staff.concat(students).sort(order);
     }
     if (kind === 'people') {
-      return result.assignments.map((a) => {
+      const staff = staffRows.map((x) => ({ person: name(x.workerId), role: 'staff', date: x.date, day: C.DAY_NAMES[x.day], start: C.fmt(x.start), end: C.fmt(x.end),
+        space: x.space, hours: (x.end - x.start) / 60, notes: 'fixed staff hours' }));
+      const students = result.assignments.map((a) => {
         const sh = byId.get(a.shiftId);
-        return { person: name(a.workerId), date: sh.date, day: C.DAY_NAMES[sh.day], start: C.fmt(sh.start), end: C.fmt(sh.end),
+        return { person: name(a.workerId), role: 'student', date: sh.date, day: C.DAY_NAMES[sh.day], start: C.fmt(sh.start), end: C.fmt(sh.end),
           space: sh.space, hours: (sh.end - sh.start) / 60, notes: a.notes.join('; ') };
-      }).sort((x, y) => x.person.localeCompare(y.person) || x.date.localeCompare(y.date) || x.start.localeCompare(y.start));
+      });
+      return staff.concat(students).sort((x, y) => x.person.localeCompare(y.person) || x.date.localeCompare(y.date) || x.start.localeCompare(y.start));
     }
     const rows = [];
     for (const u of result.unfilled) {
@@ -728,15 +827,16 @@
     switch (action) {
       case 'week-prev': return setWeek(C.addDays(state.settings.weekStart, -7));
       case 'week-next': return setWeek(C.addDays(state.settings.weekStart, 7));
-      case 'select-worker': ui.selected = el.dataset.id; ui.form = null; ui.formError = ''; return render();
-      case 'add-worker': {
-        const nw = { id: uid(), name: `Worker ${state.workers.length + 1}`, maxHoursPerWeek: null, preferredTimes: [], commitments: [] };
-        state.workers.push(nw); ui.selected = nw.id; ui.form = null; save(); render();
+      case 'select-worker': ui.selected = el.dataset.id; ui.form = null; ui.formError = ''; ui.staffError = ''; return render();
+      case 'add-worker':
+      case 'add-staff': {
+        const nw = newWorker(action === 'add-staff' ? 'staff' : 'student');
+        state.workers.push(nw); ui.selected = nw.id; ui.form = null; ui.staffError = ''; save(); render();
         const input = $('[data-field="worker-name"]'); if (input) { input.focus(); input.select(); }
         return;
       }
       case 'delete-worker':
-        if (w && confirm(`Delete ${w.name} and all their busy times?`)) {
+        if (w && confirm(isStaff(w) ? `Delete ${w.name} and their regular hours?` : `Delete ${w.name} and all their busy times?`)) {
           state.workers = state.workers.filter((x) => x.id !== w.id);
           ui.selected = state.workers[0] ? state.workers[0].id : null; ui.form = null; save(); render();
         }
@@ -770,7 +870,14 @@
         }
         return;
       case 'add-space': state.settings.spaces.push({ name: `Space ${state.settings.spaces.length + 1}`, headcount: 1 }); save(); return render();
-      case 'remove-space': state.settings.spaces.splice(Number(el.dataset.index), 1); save(); return render();
+      case 'remove-space': {
+        const [gone] = state.settings.spaces.splice(Number(el.dataset.index), 1);
+        const first = state.settings.spaces[0].name;
+        const moved = state.workers.filter((x) => isStaff(x) && x.workSpace === gone.name);
+        moved.forEach((x) => { x.workSpace = first; });
+        if (moved.length) alert(`${moved.map((x) => x.name).join(', ')} worked in ${gone.name}; they now work in ${first}. Change it on the Workers page if needed.`);
+        save(); return render();
+      }
       case 'rebuild': build(); return render();
       case 'volume-use':
         if (!ui.upload) return;
@@ -868,6 +975,21 @@
       return;
     }
     if (el.dataset.field === 'worker-name' && w) { w.name = el.value.trim() || 'Unnamed'; save(); return render(); }
+    if (el.dataset.action === 'set-role' && w) { w.role = el.value === 'staff' ? 'staff' : 'student'; ui.form = null; ui.staffError = ''; save(); return render(); }
+    if (el.dataset.action === 'toggle-workday' && w) {
+      const d = Number(el.dataset.day);
+      w.workDays = el.checked ? [...new Set([...w.workDays, d])].sort() : w.workDays.filter((x) => x !== d);
+      save(); return render();
+    }
+    if ((el.dataset.field === 'work-start' || el.dataset.field === 'work-end') && w) {
+      const key = el.dataset.field === 'work-start' ? 'workStart' : 'workEnd';
+      const next = Object.assign({}, w, { [key]: el.value });
+      if (!validTime(el.value)) ui.staffError = 'Enter a start and end time.';
+      else if (C.toMin(next.workEnd) <= C.toMin(next.workStart)) ui.staffError = 'The end time must be after the start time.';
+      else { w[key] = el.value; ui.staffError = ''; save(); }
+      return render();
+    }
+    if (el.dataset.field === 'work-space' && w) { w.workSpace = el.value; save(); return render(); }
     if (el.dataset.field === 'worker-max' && w) { const v = Number(el.value); w.maxHoursPerWeek = v > 0 ? v : null; save(); return; }
     if (el.dataset.action === 'toggle-pref' && w) {
       const b = el.dataset.band;
@@ -916,6 +1038,7 @@
         const old = sp.name;
         sp.name = el.value.trim() || sp.name;
         if (s.callVolume.space === old) s.callVolume.space = sp.name;
+        state.workers.forEach((x) => { if (x.workSpace === old) x.workSpace = sp.name; });
       }
       else sp.headcount = Math.max(1, Math.round(Number(el.value)) || 1);
       const names = s.spaces.map((x) => x.name);
