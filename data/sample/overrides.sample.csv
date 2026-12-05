@@ -1,0 +1,4 @@
+staff_id,shift_id,action,set_by,note
+S001,2026-12-08-W1,assign,admin,Training a new hire at the walk-in desk
+S006,2026-12-08-C1,block,admin,Asked not to open the call center on Tuesday
+S003,2026-12-07-C1,assign,admin,Example override the tool must reject (not available Monday)

@@ -2,6 +2,7 @@
 
 schedule:
   period: weekly          # weekly | biweekly
+  start_date: 2026-12-07  # first day of the period (a Monday here)
   week_starts_on: monday
   timezone: America/Los_Angeles
 
@@ -15,3 +16,31 @@ soft_rules:              # weights: higher = more important
   fair_hours_distribution: 3
   preferred_shifts: 2
   avoid_back_to_back: 1
+  back_to_back_window_hours: 14   # a rest gap shorter than this counts as back-to-back
+                                  # (14 catches closing 18:00 then opening 07:30 next day)
+
+# What has to be staffed. Shifts are generated from this: every open day, every
+# space is covered from open to close, split into equal shifts whose average
+# length is close to target_shift_hours (never longer than max_shift_length_hours).
+coverage:
+  office_hours:
+    open: "07:30"
+    close: "18:00"
+  open_days: [monday, tuesday, wednesday, thursday, friday]
+  target_shift_hours: 5.25        # 10.5h day -> 2 shifts: 07:30-12:45, 12:45-18:00
+  shift_length_options:           # range offered by the slider in the app
+    min: 3
+    max: 8
+    step: 0.25
+    round_to_minutes: 15
+  spaces:
+    - name: Call Center
+      code: C
+      headcount: 1
+      # required_roles: {lead: 1}   # optional: minimum people with a role or skill
+    - name: Walk-in
+      code: W
+      headcount: 1
+
+solver:
+  time_limit_seconds: 30

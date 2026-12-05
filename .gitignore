@@ -30,3 +30,5 @@ venv/
 # Node
 node_modules/
 dist/
+*.egg-info/
+.pytest_cache/
