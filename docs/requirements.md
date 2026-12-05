@@ -11,35 +11,48 @@ Fill in each section; anything unknown goes under Open questions.
 
 | Input | Source | Notes |
 |---|---|---|
-| Staff list (name, role, skills, max hours) | | |
-| Availability / time-off requests | | |
-| Shift definitions (start, end, location) | | |
-| Coverage needs per shift (headcount, required roles) | | |
+| Staff list (name, role, skills, max hours) | `staff.csv` | Max hours per person; the stricter of personal and global caps applies |
+| Availability / time-off requests | Google Form/Sheet → `availability.csv`, `time_off.csv` | Recurring weekly windows; time off is whole days |
+| Shift definitions (start, end, location) | Generated from `coverage` in the rules file (+ optional `shifts.csv` for one-offs) | Office 07:30–18:00, Monday–Friday |
+| Coverage needs per shift (headcount, required roles) | `coverage.spaces` in the rules file | Two spaces, Call Center and Walk-in, 1 person each, all day |
 
 ## Hard rules (must never break)
 
-- [ ] No one scheduled outside their availability
-- [ ] No overlapping shifts for one person
-- [ ] Every shift meets minimum headcount
-- [ ] Max hours per week per person
-- [ ] Minimum rest between shifts
+- [x] No one scheduled outside their availability
+- [x] No overlapping shifts for one person
+- [x] Every shift meets minimum headcount (if impossible, the shift is left open and reported, never filled by breaking another rule)
+- [x] Max hours per week per person
+- [x] Minimum rest between shifts
+- [x] Required roles/skills per shift (optional, e.g. `lead:1`)
+- [x] Max shift length (longer shifts are rejected and reported)
+- [x] Time off is respected
 - [ ] _add more_
 
 ## Soft preferences (optimize for)
 
-- [ ] Spread hours fairly
-- [ ] Honor preferred shifts
-- [ ] Minimize split shifts / back-to-backs
+- [x] Spread hours fairly
+- [x] Honor preferred shifts
+- [x] Minimize split shifts / back-to-backs
 - [ ] _add more_
 
 ## Outputs
 
 - Weekly schedule (by person and by shift)
 - Unfilled-shift / conflict report
-- Export format: _CSV? calendar? shared sheet?_
+- Export format: CSV + printable Markdown (decided 2026-12-05)
+
+## Settled (2026-12-05)
+
+- **How often:** either weekly or biweekly (`schedule.period`); max hours are always per calendar week.
+- **Overrides:** the scheduler/admin, through `overrides.csv` (assign/block). Every override and its outcome is in the report.
+- **Availability source:** a Google Form/Sheet, exported as CSV.
+- **Office:** open 07:30–18:00, Monday–Friday. Two spaces, Call Center and Walk-in, each staffed all day.
+- **Shift length:** adjustable average, via the slider in the app or `--shift-hours`.
 
 ## Open questions
 
-- How often is the schedule built (weekly, biweekly)?
-- Who can override an assignment, and is that logged?
-- Where does availability come from today (form, sheet, email)?
+- Can one person work two consecutive blocks in a day (e.g. 07:30–11:00 then 11:00–14:30)? Today the 8h minimum rest forbids it, so shorter shifts mean each person works less per day.
+- Headcount per space: always 1, or more at busy times?
+- Does either space need a specific role or skill (e.g. phones for the Call Center)?
+- Should preferences be by time of day/weekday ("mornings") instead of by shift id? Shift ids change when the shift length changes.
+- Partial-day time off (e.g. an appointment 14:00–16:00)?

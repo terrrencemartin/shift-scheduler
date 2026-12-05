@@ -1,0 +1,9 @@
+staff_id,name,role,skills,max_hours_per_week
+S001,Alex Sample,lead,phones;training,20
+S002,Jordan Sample,staff,phones,20
+S003,Taylor Sample,staff,,16
+S004,Morgan Sample,lead,phones,20
+S005,Casey Sample,staff,phones,12
+S006,Riley Sample,staff,,20
+S007,Sam Sample,staff,phones,20
+S008,Drew Sample,staff,,20
