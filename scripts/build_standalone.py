@@ -1,8 +1,9 @@
-"""Inline web/*.js into one self-contained HTML file you can email or double-click.
+"""Inline web/*.js and the bundled fonts into one self-contained HTML file you can email or double-click.
 
 Usage: python scripts/build_standalone.py [output path]   (default: dist/shift-scheduler.html)
 """
 
+import base64
 import re
 import sys
 from pathlib import Path
@@ -21,6 +22,15 @@ def build(out: Path) -> Path:
         code = (WEB / src).read_text(encoding="utf-8").replace("</script", "<\\/script")
         scripts.append(f"<script>\n/* {src} */\n{code}\n</script>")
     html = html[: block.start()] + "\n".join(scripts) + html[block.end():]
+
+    # Embed the bundled fonts so the single file needs no fonts/ folder and no network.
+    def font_uri(m):
+        data = (WEB / m.group(1)).read_bytes()
+        return 'url("data:font/woff2;base64,' + base64.b64encode(data).decode("ascii") + '")'
+
+    html = re.sub(r'url\("(fonts/[^"]+\.woff2)"\)', font_uri, html)
+    if re.search(r'url\("fonts/', html):
+        raise SystemExit("a font reference was not embedded")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
     return out

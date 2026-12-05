@@ -6,6 +6,7 @@
   'use strict';
   const C = window.SchedulerCore;
   const STORAGE_KEY = 'shift-scheduler-web-v1';
+  const HOUR = 48; // calendar pixels per hour; matches --hour in index.html
   const BAND_HINT = (s) => ({
     morning: `before ${s.bandStarts.midday}`,
     midday: `${s.bandStarts.midday}–${s.bandStarts.afternoon}`,
@@ -180,18 +181,29 @@
   // ------------------------------------------------------------ render
 
   function render() {
-    document.querySelectorAll('nav.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === ui.tab)));
+    document.querySelectorAll('nav.tabs button').forEach((b) => {
+      if (b.dataset.tab === ui.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
     $('#week-start').value = state.settings.weekStart;
     const app = $('#app');
     const warn = storageOk ? '' : '<div class="banner warn no-print">This browser is not letting the page save. Your changes last until you close the tab; use Export data to keep them.</div>';
-    if (ui.tab === 'workers') app.innerHTML = warn + renderWorkers();
-    else if (ui.tab === 'settings') app.innerHTML = warn + renderSettings();
-    else if (ui.tab === 'volume') app.innerHTML = warn + renderVolume();
+    const head = PAGE_HEADS[ui.tab];
+    const top = `<div class="page-head"><h1>${head[0]}</h1><p>${head[1]}</p></div>` + warn;
+    if (ui.tab === 'workers') app.innerHTML = top + renderWorkers();
+    else if (ui.tab === 'settings') app.innerHTML = top + renderSettings();
+    else if (ui.tab === 'volume') app.innerHTML = top + renderVolume();
     else {
       if (stale && state.workers.length) build();
-      app.innerHTML = warn + renderSchedule();
+      app.innerHTML = top + renderSchedule();
     }
   }
+
+  const PAGE_HEADS = {
+    workers: ['Workers', 'Each person’s preferred shift times and the week’s classes and appointments. Shifts are never placed over a busy time.'],
+    settings: ['Settings', 'Office hours, the spaces to staff, how long shifts run and the rules every schedule keeps.'],
+    volume: ['Call volume', 'Import a Zoom call log to see busy and slow days and staff the call center to match.'],
+    schedule: ['Schedule', 'Who works each shift this week, and why any shift is still open.'],
+  };
 
   // ---- workers tab
 
@@ -207,9 +219,9 @@
       <div class="workers-layout">
         <div class="worker-list">
           ${list}
-          <button class="btn primary" data-action="add-worker">+ Add worker</button>
+          <button class="btn" data-action="add-worker">Add worker</button>
         </div>
-        <div class="stack">${w ? renderWorkerEditor(w) : `<div class="card empty">Add a worker to get started, or use <b>Load sample</b> to explore with made-up people.</div>`}</div>
+        <div class="stack">${w ? renderWorkerEditor(w) : `<div class="card empty"><p><b>No workers yet.</b></p><p>Add a worker, or open <b>Data</b> and load the sample to try it with made-up people.</p></div>`}</div>
       </div>`;
   }
 
@@ -241,10 +253,10 @@
           Off-campus commitments also block ${esc(s.travelBufferMinutes)} min of travel before and after (striped).</p>
         <div class="busy-layout">
           <div>${renderCalendar(w)}
-            <div class="legend"><span><i style="background:var(--on-soft);border-color:var(--on)"></i>On campus</span>
-              <span><i style="background:var(--off-soft);border-color:var(--off)"></i>Off campus</span>
-              <span><i style="background:repeating-linear-gradient(45deg,rgba(181,87,27,.3) 0 3px,transparent 3px 6px);border-color:transparent"></i>Travel buffer</span>
-              <span><i style="background:rgba(31,122,77,.08);border-color:rgba(31,122,77,.4);border-style:dashed"></i>Office hours</span></div>
+            <div class="legend"><span><i style="background:color-mix(in oklab, var(--ink) 12%, var(--bg));box-shadow:inset 3px 0 var(--ink)"></i>On campus</span>
+              <span><i style="background:var(--warm-soft);box-shadow:inset 3px 0 var(--warm)"></i>Off campus</span>
+              <span><i style="background:repeating-linear-gradient(45deg, color-mix(in oklab, var(--warm) 35%, transparent) 0 3px, transparent 3px 6px)"></i>Travel buffer</span>
+              <span><i style="background:color-mix(in oklab, var(--ink) 8%, transparent)"></i>Office hours</span></div>
           </div>
           ${renderCommitmentForm(w)}
         </div>
@@ -265,17 +277,17 @@
   function renderCalendar(w) {
     const s = state.settings;
     const [lo, hi] = calendarRange(w);
-    const px = 40 / 60; // must match --hour
-    const height = (hi - lo) * 40;
+    const px = HOUR / 60;
+    const height = (hi - lo) * HOUR;
     const y = (min) => (min - lo * 60) * px;
     const buffer = Number(s.travelBufferMinutes) || 0;
     let html = '<div class="cal" role="grid" aria-label="Weekly busy times"><div class="head"></div>';
     for (let d = 0; d < 7; d++) {
       const date = C.addDays(s.weekStart, d);
-      html += `<div class="head ${s.openDays.includes(d) ? '' : 'closed'}">${esc(dayLabel(date))}</div>`;
+      html += `<div class="head ${s.openDays.includes(d) ? '' : 'closed'}"><abbr title="${esc(longDayLabel(date))}" style="text-decoration:none">${C.DAY_NAMES[d].slice(0, 3)} ${Number(date.slice(8))}</abbr></div>`;
     }
     html += `<div class="axis" style="height:${height}px">`;
-    for (let h = lo + 1; h < hi; h++) html += `<span style="top:${(h - lo) * 40}px">${String(h).padStart(2, '0')}:00</span>`;
+    for (let h = lo + 1; h < hi; h++) html += `<span style="top:${(h - lo) * HOUR}px">${String(h).padStart(2, '0')}:00</span>`;
     html += '</div>';
     for (let d = 0; d < 7; d++) {
       const date = C.addDays(s.weekStart, d);
@@ -296,7 +308,7 @@
           data-action="edit-commitment" data-id="${esc(c.id)}" role="button" tabindex="0"
           aria-label="${esc(`${c.label || 'Busy'}, ${C.DAY_NAMES[d]} ${c.start} to ${c.end}, ${where}${rep}`)}"
           title="${esc(`${c.label || 'Busy'} ${c.start}–${c.end} · ${where}${rep}`)}">
-          <b>${esc(c.label || 'Busy')}</b><br>${esc(c.start)}–${esc(c.end)}${c.repeat === 'once' ? ' · once' : ''}</div>`;
+          <b class="ev-line">${esc(c.label || 'Busy')}</b><span class="ev-line">${esc(c.start)}–${esc(c.end)}${c.repeat === 'once' ? ' · once' : ''}</span></div>`;
       }
       html += '</div>';
     }
@@ -329,7 +341,7 @@
           <div class="seg" role="radiogroup" aria-label="How often">${radio('repeat', 'weekly', 'Every week', f.repeat)}${radio('repeat', 'once', `Only ${esc(dayLabel(date))}`, f.repeat)}</div></div>
         ${ui.formError ? `<div class="error" role="alert">${esc(ui.formError)}</div>` : ''}
         <div class="row">
-          <button class="btn primary" type="submit">${f.id ? 'Save changes' : 'Add'}</button>
+          <button class="btn primary" type="submit">${f.id ? 'Save changes' : 'Add busy time'}</button>
           ${f.id ? '<button class="btn danger" type="button" data-action="delete-commitment">Delete</button>' : ''}
           ${f.id ? '<button class="btn" type="button" data-action="cancel-commitment">Cancel</button>' : ''}
         </div>
@@ -372,10 +384,10 @@
     const s = state.settings;
     const days = C.DAY_NAMES.map((n, i) => `<label class="chip"><input type="checkbox" data-action="toggle-day" data-day="${i}" ${s.openDays.includes(i) ? 'checked' : ''}>${n.slice(0, 3)}</label>`).join('');
     const spaces = s.spaces.map((sp, i) => `
-      <div class="row" style="margin-bottom:8px">
-        <label class="field" style="flex:1"><span>Name</span><input type="text" data-space="${i}" data-key="name" value="${esc(sp.name)}" maxlength="60"></label>
+      <div class="space-row">
+        <label class="field"><span>Name</span><input type="text" data-space="${i}" data-key="name" value="${esc(sp.name)}" maxlength="60"></label>
         <label class="field"><span>People at a time</span><input type="number" min="1" step="1" data-space="${i}" data-key="headcount" value="${esc(sp.headcount)}"></label>
-        <button class="btn small danger" data-action="remove-space" data-index="${i}" ${s.spaces.length === 1 ? 'disabled' : ''}>Remove</button>
+        <button class="btn small danger" data-action="remove-space" data-index="${i}" ${s.spaces.length === 1 ? 'disabled' : ''}>Remove space</button>
       </div>`).join('');
     return `
       <div class="settings-grid">
@@ -402,7 +414,7 @@
             <label class="field"><span>Closes</span><input type="time" data-setting="officeClose" value="${esc(s.officeClose)}" step="300"></label>
           </div>
           <div class="field"><span>Open days</span><div class="chips">${days}</div></div>
-          <div><h3>Spaces to staff</h3>${spaces}<button class="btn small" data-action="add-space">+ Add space</button></div>
+          <div><h3>Spaces to staff</h3>${spaces}<button class="btn small" data-action="add-space">Add space</button></div>
         </div>
         <div class="card stack">
           <h2>Rules</h2>
@@ -493,7 +505,7 @@
         </div>
         <div><div class="small muted">How the first rows will be read:</div><ul class="small" style="margin:4px 0 0">${preview}</ul></div>
         ${u.error ? `<div class="error" role="alert">${esc(u.error)}</div>` : ''}
-        <div class="row"><button class="btn primary" data-action="volume-use">Use this data</button><button class="btn" data-action="volume-cancel">Cancel</button></div>
+        <div class="row"><button class="btn primary go" data-action="volume-use">Import call data</button><button class="btn" data-action="volume-cancel">Cancel</button></div>
       </div>`;
   }
 
@@ -505,7 +517,7 @@
         <p class="small muted" style="margin:0 0 10px">Upload a call log exported from Zoom as CSV. One row per call works, and so does a report with a date, an hour and a call count.
           The scheduler learns which days and hours are busy and staffs the call center to match.
           <b>Only hourly totals are kept.</b> Names, phone numbers and the file itself are never saved.</p>
-        <button class="btn" data-action="volume-choose">Choose a CSV file…</button>
+        <button class="btn primary" data-action="volume-choose">Choose call log</button>
         <input type="file" id="volume-file" accept=".csv,text/csv,.txt" hidden>
         ${renderUpload()}
       </div>`;
@@ -522,7 +534,7 @@
       const cells = days.map((d) => {
         const val = v.avg[d][h];
         const a = max ? (val / max) * 0.85 : 0;
-        return `<td style="text-align:center;background:rgba(43,89,195,${a.toFixed(2)});color:${a > 0.5 ? '#fff' : 'inherit'}" title="${esc(`${C.DAY_NAMES[d]} ${String(h).padStart(2, '0')}:00, about ${val} calls`)}">${Math.round(val * 10) / 10}</td>`;
+        return `<td style="text-align:center;font-variant-numeric:tabular-nums;background:color-mix(in oklab, var(--ink) ${Math.round(a * 100)}%, var(--bg));color:${a > 0.45 ? 'var(--bg)' : 'inherit'}" title="${esc(`${C.DAY_NAMES[d]} ${String(h).padStart(2, '0')}:00, about ${val} calls`)}">${Math.round(val * 10) / 10}</td>`;
       }).join('');
       heat.push(`<tr><th scope="row">${String(h).padStart(2, '0')}:00</th>${cells}</tr>`);
     }
@@ -591,7 +603,7 @@
   }
 
   function renderSchedule() {
-    if (!state.workers.length) return '<div class="card empty">Add workers first (or Load sample), then come back here.</div>';
+    if (!state.workers.length) return '<div class="card empty"><p><b>No workers yet.</b></p><p>Add workers first, then come back to build the week.</p></div>';
     if (!result) return '';
     const s = result.settings;
     const st = result.stats;
@@ -643,20 +655,20 @@
 
     return `
       <div class="stack">
-        <div class="row no-print">
-          <button class="btn primary" data-action="rebuild">Rebuild schedule</button>
-          <button class="btn" data-action="export-shifts">Download by shift (CSV)</button>
-          <button class="btn" data-action="export-people">Download by person (CSV)</button>
-          <button class="btn" data-action="export-conflicts">Download conflicts (CSV)</button>
-          <button class="btn" data-action="print">Print</button>
+        <div class="toolbar no-print">
+          <button class="btn primary go" data-action="rebuild">Rebuild schedule</button>
+          <button class="btn" data-action="export-shifts">Download shifts CSV</button>
+          <button class="btn" data-action="export-people">Download people CSV</button>
+          <button class="btn" data-action="export-conflicts">Download conflicts CSV</button>
+          <button class="btn" data-action="print">Print schedule</button>
           <span class="small muted">Built in ${result.ms} ms</span>
         </div>
         ${problems}${banner}
         <div class="stats">
-          <div class="card stat"><div class="num">${st.filled}/${st.slots}</div><div class="muted">spots filled</div></div>
-          <div class="card stat"><div class="num">${st.preferredTimeMet}</div><div class="muted">shifts at a preferred time</div></div>
-          <div class="card stat"><div class="num">${st.nextToClass}</div><div class="muted">shifts next to a class</div></div>
-          <div class="card stat"><div class="num">${hours(st.hoursSpread)}</div><div class="muted">gap between most and fewest hours</div></div>
+          <div class="stat"><div class="num">${st.filled}/${st.slots}</div><div class="muted">spots filled</div></div>
+          <div class="stat"><div class="num">${st.preferredTimeMet}</div><div class="muted">shifts at a preferred time</div></div>
+          <div class="stat"><div class="num">${st.nextToClass}</div><div class="muted">shifts next to a class</div></div>
+          <div class="stat"><div class="num">${hours(st.hoursSpread)}</div><div class="muted">gap between most and fewest hours</div></div>
         </div>
         <h2>Week of ${esc(longDayLabel(s.weekStart))}</h2>
         <div class="days">${grid}</div>
@@ -706,6 +718,8 @@
   }
 
   document.addEventListener('click', (e) => {
+    const menu = $('#data-menu');
+    if (menu && menu.open && (!e.target.closest('#data-menu') || e.target.closest('.menu-panel [data-action]'))) menu.open = false;
     const el = e.target.closest('[data-tab],[data-action]');
     if (!el) return;
     if (el.dataset.tab) return setTab(el.dataset.tab);
@@ -731,7 +745,7 @@
         if (e.target.closest('.ev')) return;
         const rect = el.getBoundingClientRect();
         const [lo] = calendarRange(w);
-        const min = Math.max(0, Math.min(23 * 60, Math.round(((e.clientY - rect.top) / 40 * 60 + lo * 60) / 30) * 30));
+        const min = Math.max(0, Math.min(23 * 60, Math.round(((e.clientY - rect.top) / HOUR * 60 + lo * 60) / 30) * 30));
         ui.form = blankForm(Number(el.dataset.day), C.fmt(min), C.fmt(Math.min(min + 60, 24 * 60 - 1)));
         ui.formError = ''; render();
         const label = $('#commitment-form [name=label]'); if (label) label.focus();

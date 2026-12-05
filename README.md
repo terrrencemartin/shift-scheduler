@@ -49,6 +49,8 @@ python3 scripts/build_standalone.py
 
 That writes `dist/shift-scheduler.html`, which is gitignored. The same `web/` folder can also be hosted as a static site.
 
+The app works fully offline. Its two typefaces (Funnel Display and Funnel Sans, under the SIL Open Font License, in `web/fonts/`) ship with it, and the build embeds them in the single file, so nothing is fetched from the internet.
+
 - **Workers:** add or edit people, set a weekly hour limit, and pick preferred shift times (morning, midday, afternoon, evening).
 - **Busy times:** a weekly calendar per worker. Click to add a commitment with a label, start, end, on or off campus, and every week or this week only.
 - **Settings:** office hours, open days, spaces to staff, the average-shift-length slider, rules and priorities.
