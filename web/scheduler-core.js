@@ -95,6 +95,19 @@
       bandStarts: { midday: '11:00', afternoon: '14:00', evening: '17:00' },
       weights: { preferredTime: 3, nextToClass: 2, fairHours: 1 },
       restarts: 30,
+      callVolume: defaultCallVolumeSettings(),
+    };
+  }
+
+  /** How imported call volume turns into staffing for one space. */
+  function defaultCallVolumeSettings() {
+    return {
+      enabled: true,
+      space: 'Call Center', // which space's headcount follows call volume
+      callsPerPersonHour: 10, // calls one person can handle in an hour
+      minStaff: 1,
+      maxStaff: 3,
+      busyThresholdPct: 20, // a day this much above/below average counts as busy/slow
     };
   }
 
@@ -104,6 +117,7 @@
     const out = Object.assign({}, d, s || {});
     out.bandStarts = Object.assign({}, d.bandStarts, (s && s.bandStarts) || {});
     out.weights = Object.assign({}, d.weights, (s && s.weights) || {});
+    out.callVolume = Object.assign({}, d.callVolume, (s && s.callVolume) || {});
     out.spaces = (out.spaces || []).map((sp) => ({ name: String(sp.name || 'Space'), headcount: Math.max(1, Number(sp.headcount) || 1) }));
     return out;
   }
@@ -141,15 +155,22 @@
     return 'evening';
   }
 
-  function generateShifts(settings) {
+  /**
+   * volume (optional): a call-volume profile from aggregateCalls(). When present and
+   * enabled, the headcount of settings.callVolume.space follows expected calls.
+   */
+  function generateShifts(settings, volume) {
     const blocks = dayBlocks(settings);
+    const cv = settings.callVolume || defaultCallVolumeSettings();
+    const useVolume = !!(volume && cv.enabled);
+    const loads = volume ? classifyDays(volume, settings) : null;
     const shifts = [];
     for (let d = 0; d < 7; d++) {
       if (!settings.openDays.includes(d)) continue;
       const date = addDays(settings.weekStart, d);
       settings.spaces.forEach((space, si) => {
         blocks.forEach(([start, end], k) => {
-          shifts.push({
+          const shift = {
             id: `${date}#${si}#${k}`,
             date,
             day: d,
@@ -158,11 +179,229 @@
             space: space.name,
             headcount: Math.max(1, Number(space.headcount) || 1),
             band: bandOf(start, end, settings),
-          });
+          };
+          if (loads) shift.dayLoad = loads[d].label;
+          if (useVolume && space.name === cv.space) {
+            // staff from the same rounded figure the page shows, so the numbers agree
+            shift.expectedCallsPerHour = Math.round(expectedCallsPerHour(volume, d, start, end) * 10) / 10;
+            shift.headcount = staffForCalls(shift.expectedCallsPerHour, cv);
+          }
+          shifts.push(shift);
         });
       });
     }
     return shifts;
+  }
+
+  // ------------------------------------------------------------ call volume (Zoom export)
+
+  /** Minimal RFC 4180 CSV parser (quotes, escaped quotes, CRLF, BOM; , ; or tab). */
+  function parseCsv(text) {
+    text = String(text).replace(/^\uFEFF/, '');
+    const sample = text.split(/\r?\n/).slice(0, 10);
+    const delim = [',', ';', '\t']
+      .map((d) => [d, Math.max(...sample.map((l) => l.split(d).length))])
+      .sort((a, b) => b[1] - a[1])[0][0];
+    const rows = [];
+    let row = [], field = '', inQuotes = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
+        } else field += ch;
+      } else if (ch === '"' && field === '') inQuotes = true;
+      else if (ch === delim) { row.push(field); field = ''; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        row.push(field); field = '';
+        if (row.some((c) => c.trim() !== '')) rows.push(row);
+        row = [];
+      } else field += ch;
+    }
+    row.push(field);
+    if (row.some((c) => c.trim() !== '')) rows.push(row);
+    return rows.map((r) => r.map((c) => c.trim()));
+  }
+
+  const norm = (h) => String(h).toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+  const COLUMN_NAMES = {
+    datetime: ['dateandtime', 'datetime', 'starttime', 'callstarttime', 'startdatetime', 'startdateandtime', 'calltime',
+      'timestamp', 'createdtime', 'createdat', 'calldateandtime', 'calldatetime', 'engagementstarttime', 'receivedtime'],
+    date: ['date', 'calldate', 'day', 'startdate'],
+    clock: ['time', 'hour', 'calltimeofday', 'starthour', 'timeofday'],
+    count: ['calls', 'callcount', 'count', 'totalcalls', 'numberofcalls', 'volume', 'inboundcalls', 'totalinboundcalls'],
+    direction: ['direction', 'calldirection', 'calltype', 'type', 'inboundoutbound'],
+  };
+
+  function findColumn(headers, kind) {
+    const n = headers.map(norm);
+    for (const name of COLUMN_NAMES[kind]) {
+      const i = n.indexOf(name);
+      if (i >= 0) return i;
+    }
+    return -1;
+  }
+
+  /** Find the header row (exports sometimes start with a title or filter lines). */
+  function findHeaderRow(rows) {
+    for (let i = 0; i < Math.min(rows.length, 15); i++) {
+      if (findColumn(rows[i], 'datetime') >= 0 || findColumn(rows[i], 'date') >= 0) return i;
+    }
+    return 0;
+  }
+
+  /** Best-guess column mapping for a Zoom (or similar) export. Indices are -1 when absent. */
+  function detectColumns(headers) {
+    const m = {
+      datetime: findColumn(headers, 'datetime'),
+      date: -1,
+      clock: -1,
+      count: findColumn(headers, 'count'),
+      direction: findColumn(headers, 'direction'),
+      directionValue: '',
+      dateOrder: 'mdy',
+    };
+    if (m.datetime < 0) {
+      m.date = findColumn(headers, 'date');
+      m.clock = findColumn(headers, 'clock');
+    }
+    if (m.direction >= 0) m.directionValue = 'inbound';
+    return m;
+  }
+
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  function clockMinutes(h, m, ampm) {
+    h = Number(h); m = Number(m || 0);
+    if (ampm) {
+      const pm = /p/i.test(ampm);
+      if (h === 12) h = pm ? 12 : 0; else if (pm) h += 12;
+    }
+    if (h > 23 || m > 59) return null;
+    return h * 60 + m;
+  }
+
+  /** Parse a time of day ("9:15 AM", "14:00:05", "14"); returns minutes or null. */
+  function parseClock(str) {
+    const m = /^(\d{1,2})(?::(\d{2}))?(?::\d{2}(?:\.\d+)?)?\s*([ap]\.?m\.?)?$/i.exec(String(str).trim());
+    return m ? clockMinutes(m[1], m[2], m[3]) : null;
+  }
+
+  /**
+   * Parse a date or date-time as written (wall-clock time; a trailing Z or UTC offset
+   * is ignored, assuming the export already uses the office's time zone).
+   * Returns {date: "YYYY-MM-DD", minute: number|null} or null.
+   */
+  function parseTimestamp(str, dateOrder) {
+    const t = String(str).trim();
+    let y, mo, d, rest;
+    let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(.*)$/.exec(t);
+    if (m) { y = +m[1]; mo = +m[2]; d = +m[3]; rest = m[4]; }
+    if (!m && (m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})(.*)$/.exec(t))) {
+      let a = +m[1], b = +m[2];
+      if (dateOrder === 'dmy' || a > 12) [a, b] = [b, a];
+      mo = a; d = b; y = +m[3]; rest = m[4];
+      if (y < 100) y += 2000;
+    }
+    if (!m && (m = /^(?:[a-z]+,?\s+)?([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(.*)$/i.exec(t))) {
+      mo = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1; d = +m[2]; y = +m[3]; rest = m[4];
+    }
+    if (!m && (m = /^(\d{1,2})\s+([a-z]{3,9})\.?,?\s+(\d{4})(.*)$/i.exec(t))) {
+      d = +m[1]; mo = MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1; y = +m[3]; rest = m[4];
+    }
+    if (!m || !(mo >= 1 && mo <= 12) || !(d >= 1 && d <= 31)) return null;
+    const date = `${y}-${pad2(mo)}-${pad2(d)}`;
+    if (new Date(`${date}T00:00:00Z`).getUTCDate() !== d) return null; // e.g. Feb 30
+    let minute = null;
+    const tm = /(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*([ap]\.?m\.?)?/i.exec(rest || '');
+    if (tm) {
+      minute = clockMinutes(tm[1], tm[2], tm[3]);
+      if (minute === null) return null;
+    }
+    return { date, minute };
+  }
+
+  /**
+   * Turn export rows into average calls per weekday and hour. Only these totals are
+   * kept: phone numbers, names and other columns in the file are never stored.
+   * rows: data rows (header excluded). mapping: from detectColumns (possibly edited).
+   */
+  function aggregateCalls(rows, mapping, source) {
+    const perDate = new Map(); // date -> number[24]
+    let used = 0, skipped = 0, filtered = 0, total = 0;
+    const want = String(mapping.directionValue || '').trim().toLowerCase();
+    for (const r of rows) {
+      if (mapping.direction >= 0 && want && !String(r[mapping.direction] || '').toLowerCase().includes(want)) { filtered++; continue; }
+      let ts = null;
+      if (mapping.datetime >= 0) ts = parseTimestamp(r[mapping.datetime] || '', mapping.dateOrder);
+      else if (mapping.date >= 0) {
+        ts = parseTimestamp(r[mapping.date] || '', mapping.dateOrder);
+        if (ts && mapping.clock >= 0) ts.minute = parseClock(r[mapping.clock] || '');
+      }
+      if (!ts || ts.minute === null || ts.minute === undefined) { skipped++; continue; }
+      let n = 1;
+      if (mapping.count >= 0) {
+        n = Number(String(r[mapping.count]).replace(/,/g, ''));
+        if (!(n >= 0)) { skipped++; continue; }
+      }
+      if (!perDate.has(ts.date)) perDate.set(ts.date, new Array(24).fill(0));
+      perDate.get(ts.date)[Math.floor(ts.minute / 60)] += n;
+      used++; total += n;
+    }
+    if (!perDate.size) throw new Error('No rows with a readable date and time were found. Check the column choices.');
+    const dates = [...perDate.keys()].sort();
+    const first = dates[0], last = dates[dates.length - 1];
+    // Average over every calendar day of that weekday in the range, so days with no calls count as zero.
+    const dayCount = new Array(7).fill(0);
+    for (let dt = first; dt <= last; dt = addDays(dt, 1)) dayCount[weekday(dt)]++;
+    const sum = Array.from({ length: 7 }, () => new Array(24).fill(0));
+    for (const [dt, hours] of perDate) hours.forEach((n, h) => { sum[weekday(dt)][h] += n; });
+    const avg = sum.map((hours, wd) => hours.map((n) => (dayCount[wd] ? Math.round((n / dayCount[wd]) * 100) / 100 : 0)));
+    return {
+      version: 1,
+      source: String(source || '').slice(0, 120),
+      firstDate: first,
+      lastDate: last,
+      totalCalls: total,
+      rowsUsed: used,
+      rowsSkipped: skipped,
+      rowsFiltered: filtered,
+      daysPerWeekday: dayCount,
+      avg, // avg[weekday 0=Mon][hour 0-23] = average calls in that hour
+    };
+  }
+
+  /** Average calls per hour expected during [start, end) minutes on a weekday. */
+  function expectedCallsPerHour(volume, day, start, end) {
+    let calls = 0;
+    for (let h = Math.floor(start / 60); h * 60 < end; h++) {
+      const overlap = Math.min(end, (h + 1) * 60) - Math.max(start, h * 60);
+      if (overlap > 0 && h < 24) calls += ((volume.avg[day] || [])[h] || 0) * (overlap / 60);
+    }
+    return end > start ? calls / ((end - start) / 60) : 0;
+  }
+
+  function staffForCalls(perHour, cv) {
+    const min = Math.max(1, Math.round(Number(cv.minStaff) || 1));
+    const max = Math.max(min, Math.round(Number(cv.maxStaff) || min));
+    const per = Number(cv.callsPerPersonHour) > 0 ? Number(cv.callsPerPersonHour) : Infinity;
+    return Math.min(max, Math.max(min, Math.ceil(perHour / per - 1e-9)));
+  }
+
+  /** Label each weekday busy / normal / slow from calls during office hours. */
+  function classifyDays(volume, settings) {
+    const open = toMin(settings.officeOpen), close = toMin(settings.officeClose);
+    const threshold = (Number((settings.callVolume || {}).busyThresholdPct) || 0) / 100;
+    const totals = Array.from({ length: 7 }, (_, d) => expectedCallsPerHour(volume, d, open, close) * ((close - open) / 60));
+    const openDays = settings.openDays.filter((d) => volume.daysPerWeekday ? volume.daysPerWeekday[d] > 0 : true);
+    const mean = openDays.length ? openDays.reduce((n, d) => n + totals[d], 0) / openDays.length : 0;
+    return totals.map((t, d) => {
+      const pct = mean > 0 ? (t - mean) / mean : 0;
+      const label = !settings.openDays.includes(d) || mean === 0 ? 'normal' : pct >= threshold ? 'busy' : pct <= -threshold ? 'slow' : 'normal';
+      return { day: d, calls: Math.round(t * 10) / 10, pct: Math.round(pct * 100), label };
+    });
   }
 
   function shiftLabel(s) {
@@ -244,9 +483,9 @@
     return absStart(second) - absEnd(first);
   }
 
-  function prepare(workers, settings, shiftsOverride) {
+  function prepare(workers, settings, shiftsOverride, volume) {
     settings = normalizeSettings(settings);
-    const shifts = shiftsOverride || generateShifts(settings);
+    const shifts = shiftsOverride || generateShifts(settings, volume);
     const shiftById = new Map(shifts.map((s) => [s.id, s]));
     const workerById = new Map(workers.map((w) => [w.id, w]));
     const w = settings.weights;
@@ -489,8 +728,8 @@
    *              repeat "weekly"|"once", day 0-6 (weekly), date "YYYY-MM-DD" (once)}
    */
   function solve(workers, settings, options) {
-    const opts = Object.assign({ seed: 1, shifts: null }, options || {});
-    const ctx = prepare(workers, settings, opts.shifts);
+    const opts = Object.assign({ seed: 1, shifts: null, volume: null }, options || {});
+    const ctx = prepare(workers, settings, opts.shifts, opts.volume);
     const restarts = Math.max(1, Number(opts.restarts || ctx.settings.restarts) || 1);
     let best = null, bestScore = null;
     for (let r = 0; r < restarts; r++) {
@@ -501,7 +740,9 @@
       const score = improve(st, 20);
       if (!best || better(score, bestScore)) { best = cloneState(st); bestScore = score; }
     }
-    return summarize(best, bestScore);
+    const result = summarize(best, bestScore);
+    result.dayLoads = opts.volume ? classifyDays(opts.volume, ctx.settings) : null;
+    return result;
   }
 
   function summarize(st, score) {
@@ -567,7 +808,9 @@
   return {
     DAY_NAMES, BANDS,
     toMin, fmt, fmtRange, addDays, weekday, mondayOf,
-    defaultSettings, normalizeSettings,
+    defaultSettings, normalizeSettings, defaultCallVolumeSettings,
+    parseCsv, findHeaderRow, detectColumns, parseTimestamp, parseClock, aggregateCalls,
+    expectedCallsPerHour, staffForCalls, classifyDays,
     splitDay, dayBlocks, bandOf, generateShifts, shiftLabel,
     occurrences, describeCommitment, busyConflict, nearClass, weeklyCap,
     solve, audit,

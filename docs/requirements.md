@@ -15,6 +15,7 @@ Fill in each section; anything unknown goes under Open questions.
 | Availability / time-off requests | Google Form/Sheet → `availability.csv`, `time_off.csv` | Recurring weekly windows; time off is whole days |
 | Shift definitions (start, end, location) | Generated from `coverage` in the rules file (+ optional `shifts.csv` for one-offs) | Office 07:30–18:00, Monday–Friday |
 | Coverage needs per shift (headcount, required roles) | `coverage.spaces` in the rules file | Two spaces, Call Center and Walk-in, 1 person each, all day |
+| Call volume | Zoom call-log export (CSV), uploaded in the web app | Sets Call Center headcount per shift and labels busy/slow days. Not yet tested on a real export |
 
 ## Hard rules (must never break)
 
@@ -56,6 +57,8 @@ Fill in each section; anything unknown goes under Open questions.
 - **Shift length:** adjustable average, via the slider in the app or `--shift-hours`.
 
 ## Open questions
+
+- Call volume: which Zoom export will be used (Zoom Phone call logs or Contact Center), and is its time column in the office's time zone? What is a realistic number of calls one person can handle per hour?
 
 - Keep both the web app and the Python command line, or retire one? They implement the same rules twice. Roles/skills, admin overrides and back-to-back avoidance are only in the Python version so far.
 

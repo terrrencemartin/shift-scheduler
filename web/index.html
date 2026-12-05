@@ -104,6 +104,8 @@
   td.unfilled strong { color: var(--bad); }
   .who { font-weight: 600; }
   .days .card { overflow-x: auto; }
+  .tag.load-busy { background: #fde8d7; color: #8a3a0c; font-weight: 600; }
+  .tag.load-slow { background: #e3ecf8; color: #2a4d7f; font-weight: 600; }
   .days table { table-layout: fixed; }
   .days th[scope=row] { width: 92px; }
   .person + .person { margin-top: 6px; }
@@ -131,6 +133,7 @@
   <nav class="tabs" role="tablist" aria-label="Sections">
     <button role="tab" data-tab="workers">Workers</button>
     <button role="tab" data-tab="settings">Settings</button>
+    <button role="tab" data-tab="volume">Call volume</button>
     <button role="tab" data-tab="schedule">Schedule</button>
   </nav>
   <div class="week">
