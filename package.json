@@ -1,0 +1,9 @@
+{
+  "name": "shift-scheduler-web",
+  "private": true,
+  "description": "Standalone web app for the shift scheduler (no dependencies).",
+  "scripts": {
+    "test": "node --test tests/web/*.test.js",
+    "build": "python3 scripts/build_standalone.py"
+  }
+}

@@ -28,11 +28,17 @@ Fill in each section; anything unknown goes under Open questions.
 - [x] Time off is respected
 - [ ] _add more_
 
+- [x] Never overlap a worker's busy time (web app)
+- [x] Off-campus commitments reserve a configurable travel buffer before and after (web app)
+- [x] On-campus commitments: a shift may start when class ends or end when it begins (web app)
+
 ## Soft preferences (optimize for)
 
 - [x] Spread hours fairly
 - [x] Honor preferred shifts
-- [x] Minimize split shifts / back-to-backs
+- [x] Minimize split shifts / back-to-backs (Python version)
+- [x] Preferred shift times: morning / midday / afternoon / evening (web app)
+- [x] Favor shifts next to an on-campus class, for one trip to campus (web app)
 - [ ] _add more_
 
 ## Outputs
@@ -50,6 +56,8 @@ Fill in each section; anything unknown goes under Open questions.
 - **Shift length:** adjustable average, via the slider in the app or `--shift-hours`.
 
 ## Open questions
+
+- Keep both the web app and the Python command line, or retire one? They implement the same rules twice. Roles/skills, admin overrides and back-to-back avoidance are only in the Python version so far.
 
 - Can one person work two consecutive blocks in a day (e.g. 07:30–11:00 then 11:00–14:30)? Today the 8h minimum rest forbids it, so shorter shifts mean each person works less per day.
 - Headcount per space: always 1, or more at busy times?
