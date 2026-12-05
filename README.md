@@ -53,6 +53,16 @@ That writes `dist/shift-scheduler.html`, which is gitignored. The same `web/` fo
 - **Busy times:** a weekly calendar per worker. Click to add a commitment with a label, start, end, on or off campus, and every week or this week only.
 - **Settings:** office hours, open days, spaces to staff, the average-shift-length slider, rules and priorities.
 - **Schedule:** builds the week, shows who works where and why, and lists any shift it could not fill with the reasons. It downloads CSVs and prints.
+- **Call volume:** upload a Zoom call-log export (CSV). The app averages calls by weekday and hour, labels days **busy** or **slow**, and sets how many people the Call Center needs on each shift. The formula is expected calls per hour ÷ calls one person handles, kept between a min and max.
+
+### Call volume from Zoom
+
+- **What it accepts:** one row per call with a date-and-time column (Zoom call logs, contact-center engagement exports), or a report with date, hour and call count columns. Separate date and time columns also work.
+- **Columns:** guessed from their names (e.g. *Date & Time*, *Start Time*, *Direction*, *Total Calls*). Each choice can be changed on the page before importing, with a preview of how the first rows will be read.
+- **Direction:** if there is a direction column, only rows containing "inbound" are counted by default; you can edit that text.
+- **Date formats:** `2026-11-02 09:15`, `11/02/2026 09:15:30 AM`, `Nov 2, 2026 3:45 PM`, and day/month/year (selectable). Times are read as written, in the office's local time.
+- **Privacy:** only average calls per weekday and hour are kept. Names, phone numbers and the file itself are never stored. Never commit real exports; `data/` is gitignored for that.
+- **Status:** not yet tested against a real Zoom export. Try it with `data/sample/zoom_call_log.sample.csv` (fake, made by `node scripts/make_sample_call_log.js`). If a real export isn't read correctly, the column choices on the page are the first thing to adjust.
 
 Rules the web app never breaks:
 
@@ -68,7 +78,7 @@ Soft goals, in priority order: fill every shift (always first), then preferred t
 Web app tests (Node 18+):
 
 ```bash
-node --test tests/web/*.test.js
+npm test
 ```
 
 ## Python command line

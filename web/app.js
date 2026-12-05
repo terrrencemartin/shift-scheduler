@@ -18,7 +18,7 @@
   let state = load();
   let result = null;
   let stale = true;
-  const ui = { tab: 'workers', selected: state.workers[0] ? state.workers[0].id : null, form: null, formError: '' };
+  const ui = { tab: 'workers', selected: state.workers[0] ? state.workers[0].id : null, form: null, formError: '', upload: null };
 
   function todayMonday() {
     const d = new Date();
@@ -27,7 +27,7 @@
   }
 
   function emptyState() {
-    return { version: 1, settings: C.defaultSettings(todayMonday()), workers: [] };
+    return { version: 1, settings: C.defaultSettings(todayMonday()), workers: [], callVolume: null };
   }
 
   let storageOk = true;
@@ -80,11 +80,42 @@
         }))
         .filter((c) => c.repeat === 'weekly' || c.date),
     }));
-    return { version: 1, settings, workers };
+    return { version: 1, settings, workers, callVolume: sanitizeVolume(data.callVolume) };
+  }
+
+  /** Imported call-volume profiles hold only numbers and dates; drop anything else. */
+  function sanitizeVolume(v) {
+    if (!v || typeof v !== 'object') return null;
+    const nums = (a, n) => Array.isArray(a) && a.length === n && a.every((x) => typeof x === 'number' && x >= 0 && Number.isFinite(x));
+    if (!Array.isArray(v.avg) || v.avg.length !== 7 || !v.avg.every((row) => nums(row, 24))) return null;
+    if (!validDate(v.firstDate) || !validDate(v.lastDate)) return null;
+    const count = (x) => (Number(x) >= 0 ? Number(x) : 0);
+    return {
+      version: 1,
+      source: String(v.source || '').slice(0, 120),
+      firstDate: v.firstDate,
+      lastDate: v.lastDate,
+      totalCalls: count(v.totalCalls),
+      rowsUsed: count(v.rowsUsed),
+      rowsSkipped: count(v.rowsSkipped),
+      rowsFiltered: count(v.rowsFiltered),
+      daysPerWeekday: nums(v.daysPerWeekday, 7) ? v.daysPerWeekday.slice() : [1, 1, 1, 1, 1, 1, 1],
+      avg: v.avg.map((row) => row.slice()),
+    };
   }
 
   function validTime(t) { try { C.toMin(t); return true; } catch (e) { return false; } }
   function validDate(d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d)) && !Number.isNaN(Date.parse(d)); }
+
+  /** Made-up call volume: busy Mondays, slow Fridays, late-morning and mid-afternoon peaks. */
+  function sampleVolume() {
+    const perHour = { 7: 1, 8: 4, 9: 7, 10: 10, 11: 11, 12: 7, 13: 8, 14: 10, 15: 9, 16: 6, 17: 3 };
+    const dayFactor = [1.6, 1, 1, 1.1, 0.6, 0, 0];
+    const avg = dayFactor.map((f) => Array.from({ length: 24 }, (_, h) => Math.round((perHour[h] || 0) * f * 0.85 * 100) / 100));
+    const total = avg.reduce((n, row) => n + row.reduce((a, b) => a + b, 0), 0) * 4;
+    return { version: 1, source: 'Made-up sample data', firstDate: C.addDays(state.settings.weekStart, -28), lastDate: C.addDays(state.settings.weekStart, -3),
+      totalCalls: Math.round(total), rowsUsed: Math.round(total), rowsSkipped: 0, rowsFiltered: 0, daysPerWeekday: [4, 4, 4, 4, 4, 4, 4], avg };
+  }
 
   function sampleState() {
     const s = C.defaultSettings(state.settings.weekStart);
@@ -94,6 +125,7 @@
     return {
       version: 1,
       settings: s,
+      callVolume: sampleVolume(),
       workers: [
         w('Alex Sample', ['morning'], [wk(1, '13:00', '14:15', 'on', 'Biology class'), wk(3, '13:00', '14:15', 'on', 'Biology class')]),
         w('Jordan Sample', ['afternoon'], [wk(0, '11:30', '12:45', 'on', 'Statistics lecture'), wk(2, '11:30', '12:45', 'on', 'Statistics lecture'), wk(4, '08:00', '12:00', 'off', 'Part-time job')]),
@@ -154,6 +186,7 @@
     const warn = storageOk ? '' : '<div class="banner warn no-print">This browser is not letting the page save. Your changes last until you close the tab; use Export data to keep them.</div>';
     if (ui.tab === 'workers') app.innerHTML = warn + renderWorkers();
     else if (ui.tab === 'settings') app.innerHTML = warn + renderSettings();
+    else if (ui.tab === 'volume') app.innerHTML = warn + renderVolume();
     else {
       if (stale && state.workers.length) build();
       app.innerHTML = warn + renderSchedule();
@@ -403,11 +436,155 @@
       </div>`;
   }
 
+  // ---- call volume tab
+
+  function loadTag(load) {
+    if (!load || load.label === 'normal') return '';
+    const sign = load.pct > 0 ? '+' : '';
+    return `<span class="tag load-${load.label}" title="${esc(`About ${load.calls} calls on an average ${C.DAY_NAMES[load.day]}, ${sign}${load.pct}% vs. the average open day`)}">${load.label === 'busy' ? 'Busy' : 'Slow'} ${sign}${load.pct}%</span>`;
+  }
+
+  function demandNote(sh) {
+    if (sh.expectedCallsPerHour === undefined) return '';
+    return `<div class="small muted">~${sh.expectedCallsPerHour} calls/h · needs ${sh.headcount}</div>`;
+  }
+
+  function columnSelect(key, value, headers, noneLabel) {
+    const opts = [`<option value="-1" ${value < 0 ? 'selected' : ''}>${esc(noneLabel)}</option>`]
+      .concat(headers.map((h, i) => `<option value="${i}" ${value === i ? 'selected' : ''}>${esc(h || `Column ${i + 1}`)}</option>`));
+    return `<select data-map="${key}">${opts.join('')}</select>`;
+  }
+
+  function previewParse(row, m) {
+    if (m.direction >= 0 && m.directionValue && !String(row[m.direction] || '').toLowerCase().includes(String(m.directionValue).toLowerCase())) return 'left out (direction)';
+    let raw = '', ts = null;
+    if (m.datetime >= 0) { raw = row[m.datetime] || ''; ts = C.parseTimestamp(raw, m.dateOrder); }
+    else if (m.date >= 0) {
+      raw = `${row[m.date] || ''} ${m.clock >= 0 ? row[m.clock] || '' : ''}`;
+      ts = C.parseTimestamp(row[m.date] || '', m.dateOrder);
+      if (ts && m.clock >= 0) ts.minute = C.parseClock(row[m.clock] || '');
+    }
+    if (!ts || ts.minute === null || ts.minute === undefined) return `can't read "${raw}"`;
+    const n = m.count >= 0 ? ` × ${row[m.count]}` : '';
+    return `${dayLabel(ts.date)} ${C.fmt(ts.minute)}${n}`;
+  }
+
+  function renderUpload() {
+    const u = ui.upload;
+    if (!u) return '';
+    const m = u.mapping;
+    const preview = u.data.slice(0, 6).map((r) => `<li>${esc(previewParse(r, m))}</li>`).join('');
+    return `
+      <div class="stack" style="margin-top:12px">
+        <div><b>${esc(u.name)}</b> <span class="muted">· ${u.data.length} rows</span></div>
+        <p class="small muted" style="margin:0">Check which columns to use. These were guessed from the column names.</p>
+        <div class="row">
+          <label class="field"><span>Date &amp; time</span>${columnSelect('datetime', m.datetime, u.headers, 'Separate date and time columns')}</label>
+          ${m.datetime < 0 ? `<label class="field"><span>Date</span>${columnSelect('date', m.date, u.headers, 'None')}</label>
+          <label class="field"><span>Time or hour</span>${columnSelect('clock', m.clock, u.headers, 'None')}</label>` : ''}
+          <label class="field"><span>Dates are written</span><select data-map="dateOrder">
+            <option value="mdy" ${m.dateOrder === 'mdy' ? 'selected' : ''}>Month/Day/Year</option>
+            <option value="dmy" ${m.dateOrder === 'dmy' ? 'selected' : ''}>Day/Month/Year</option></select></label>
+        </div>
+        <div class="row">
+          <label class="field"><span>Calls per row</span>${columnSelect('count', m.count, u.headers, 'Each row is one call')}</label>
+          <label class="field"><span>Direction column</span>${columnSelect('direction', m.direction, u.headers, 'Count every row')}</label>
+          ${m.direction >= 0 ? `<label class="field"><span>Only count rows containing</span><input type="text" data-map="directionValue" value="${esc(m.directionValue)}" placeholder="inbound"></label>` : ''}
+        </div>
+        <div><div class="small muted">How the first rows will be read:</div><ul class="small" style="margin:4px 0 0">${preview}</ul></div>
+        ${u.error ? `<div class="error" role="alert">${esc(u.error)}</div>` : ''}
+        <div class="row"><button class="btn primary" data-action="volume-use">Use this data</button><button class="btn" data-action="volume-cancel">Cancel</button></div>
+      </div>`;
+  }
+
+  function renderVolume() {
+    const s = state.settings, cv = s.callVolume, v = state.callVolume;
+    const importCard = `
+      <div class="card">
+        <h2>Import call volume</h2>
+        <p class="small muted" style="margin:0 0 10px">Upload a call log exported from Zoom as CSV. One row per call works, and so does a report with a date, an hour and a call count.
+          The scheduler learns which days and hours are busy and staffs the call center to match.
+          <b>Only hourly totals are kept.</b> Names, phone numbers and the file itself are never saved.</p>
+        <button class="btn" data-action="volume-choose">Choose a CSV file…</button>
+        <input type="file" id="volume-file" accept=".csv,text/csv,.txt" hidden>
+        ${renderUpload()}
+      </div>`;
+    if (!v) {
+      return `<div class="stack">${importCard}${staffingCard(s, cv, null)}</div>`;
+    }
+    const loads = C.classifyDays(v, s);
+    const days = s.openDays.slice().sort();
+    const h0 = Math.floor(C.toMin(s.officeOpen) / 60), h1 = Math.ceil(C.toMin(s.officeClose) / 60);
+    let max = 0;
+    for (const d of days) for (let h = h0; h < h1; h++) max = Math.max(max, v.avg[d][h]);
+    const heat = [];
+    for (let h = h0; h < h1; h++) {
+      const cells = days.map((d) => {
+        const val = v.avg[d][h];
+        const a = max ? (val / max) * 0.85 : 0;
+        return `<td style="text-align:center;background:rgba(43,89,195,${a.toFixed(2)});color:${a > 0.5 ? '#fff' : 'inherit'}" title="${esc(`${C.DAY_NAMES[d]} ${String(h).padStart(2, '0')}:00, about ${val} calls`)}">${Math.round(val * 10) / 10}</td>`;
+      }).join('');
+      heat.push(`<tr><th scope="row">${String(h).padStart(2, '0')}:00</th>${cells}</tr>`);
+    }
+    const dayRow = days.map((d) => `<th style="text-align:center">${C.DAY_NAMES[d].slice(0, 3)}<br>${loadTag(loads[d]) || '<span class="tag">Normal</span>'}</th>`).join('');
+    const summaryCard = `
+      <div class="card">
+        <div class="row" style="justify-content:space-between;align-items:start">
+          <div><h2>Average calls by hour</h2>
+            <div class="small muted">${esc(v.source || 'Imported file')} · ${esc(longDayLabel(v.firstDate))} to ${esc(longDayLabel(v.lastDate))} ·
+              ${Math.round(v.totalCalls)} calls from ${v.rowsUsed} rows${v.rowsFiltered ? `, ${v.rowsFiltered} left out by direction` : ''}${v.rowsSkipped ? `, ${v.rowsSkipped} unreadable` : ''}</div></div>
+          <button class="btn small danger" data-action="volume-remove">Remove call data</button>
+        </div>
+        <p class="small muted">Numbers are average calls in that hour on that weekday. A day is busy or slow when its total is at least ${esc(cv.busyThresholdPct)}% above or below the average open day.</p>
+        <div style="overflow-x:auto"><table style="width:auto;min-width:420px"><thead><tr><th></th>${dayRow}</tr></thead><tbody>${heat.join('')}</tbody></table></div>
+      </div>`;
+    return `<div class="stack">${importCard}${summaryCard}${staffingCard(s, cv, v)}</div>`;
+  }
+
+  function staffingCard(s, cv, v) {
+    const spaceOpts = s.spaces.map((sp) => `<option ${sp.name === cv.space ? 'selected' : ''}>${esc(sp.name)}</option>`).join('');
+    let preview = '<p class="small muted" style="margin:0">Import a call log to see how many people each shift needs.</p>';
+    if (v) {
+      try {
+        const shifts = C.generateShifts(s, v).filter((x) => x.space === cv.space);
+        const blocks = [...new Set(shifts.map((x) => `${x.start}-${x.end}`))];
+        const loads = C.classifyDays(v, s);
+        const rows = s.openDays.slice().sort().map((d) => {
+          const cells = blocks.map((b) => {
+            const sh = shifts.find((x) => x.day === d && `${x.start}-${x.end}` === b);
+            return sh ? `<td>${sh.headcount} ${sh.headcount === 1 ? 'person' : 'people'} <span class="small muted">~${sh.expectedCallsPerHour ?? 0} calls/h</span></td>` : '<td></td>';
+          }).join('');
+          return `<tr><th scope="row">${C.DAY_NAMES[d]} ${loadTag(loads[d])}</th>${cells}</tr>`;
+        }).join('');
+        const head = blocks.map((b) => { const [a, e] = b.split('-').map(Number); return `<th>${C.fmtRange(a, e)}</th>`; }).join('');
+        preview = cv.enabled
+          ? `<table><thead><tr><th>${esc(cv.space)}</th>${head}</tr></thead><tbody>${rows}</tbody></table>`
+          : '<p class="small muted" style="margin:0">Turned off: every space uses its fixed headcount from Settings.</p>';
+      } catch (e) {
+        preview = `<div class="error">${esc(e.message)}</div>`;
+      }
+    }
+    return `
+      <div class="card stack">
+        <h2>Staffing from call volume</h2>
+        <label class="chip" style="width:max-content"><input type="checkbox" data-cv="enabled" ${cv.enabled ? 'checked' : ''}> Set staffing from call volume</label>
+        <div class="row">
+          <label class="field"><span>Space it applies to</span><select data-cv="space">${spaceOpts}</select></label>
+          <label class="field"><span>Calls one person handles per hour</span><input type="number" min="1" step="1" data-cv="callsPerPersonHour" value="${esc(cv.callsPerPersonHour)}"></label>
+          <label class="field"><span>Fewest people</span><input type="number" min="1" step="1" data-cv="minStaff" value="${esc(cv.minStaff)}"></label>
+          <label class="field"><span>Most people</span><input type="number" min="1" step="1" data-cv="maxStaff" value="${esc(cv.maxStaff)}"></label>
+          <label class="field"><span>Busy / slow threshold (%)</span><input type="number" min="0" step="5" data-cv="busyThresholdPct" value="${esc(cv.busyThresholdPct)}"></label>
+        </div>
+        <p class="small muted" style="margin:0">People needed = expected calls per hour during the shift ÷ calls one person handles, rounded up and kept between the fewest and most.</p>
+        ${preview}
+      </div>`;
+  }
+
   // ---- schedule tab
 
   function build() {
     const t0 = performance.now();
-    result = C.solve(state.workers, state.settings);
+    result = C.solve(state.workers, state.settings, { volume: state.callVolume });
     result.problems = C.audit(result, state.workers);
     result.ms = Math.round(performance.now() - t0);
     stale = false;
@@ -445,14 +622,15 @@
           }).join('');
           const u = unfilledById.get(sh.id);
           if (u) {
-            return `<td class="unfilled">${people}<strong>${u.missing} open</strong>
+            return `<td class="unfilled">${people}<strong>${u.missing} open</strong>${demandNote(sh)}
               <details><summary>Why?</summary><ul>${u.reasons.map((r) => `<li><b>${esc(r.name)}</b>: ${esc(r.reason)}</li>`).join('')}</ul></details></td>`;
           }
-          return `<td>${people}</td>`;
+          return `<td>${people}${demandNote(sh)}</td>`;
         }).join('');
         return `<tr><th scope="row" style="white-space:nowrap">${C.fmtRange(a, b)}</th>${cells}</tr>`;
       }).join('');
-      return `<div class="card"><h3>${esc(longDayLabel(date))}</h3>
+      const load = result.dayLoads ? result.dayLoads[C.weekday(date)] : null;
+      return `<div class="card"><h3>${esc(longDayLabel(date))} ${loadTag(load)}</h3>
         <table><thead><tr><th style="width:92px"></th>${s.spaces.map((sp) => `<th>${esc(sp.name)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
     }).join('');
 
@@ -580,6 +758,20 @@
       case 'add-space': state.settings.spaces.push({ name: `Space ${state.settings.spaces.length + 1}`, headcount: 1 }); save(); return render();
       case 'remove-space': state.settings.spaces.splice(Number(el.dataset.index), 1); save(); return render();
       case 'rebuild': build(); return render();
+      case 'volume-use':
+        if (!ui.upload) return;
+        try {
+          state.callVolume = C.aggregateCalls(ui.upload.data, ui.upload.mapping, ui.upload.name);
+          ui.upload = null; save();
+        } catch (err) {
+          ui.upload.error = err.message;
+        }
+        return render();
+      case 'volume-cancel': ui.upload = null; return render();
+      case 'volume-choose': return $('#volume-file').click();
+      case 'volume-remove':
+        if (confirm('Remove the imported call data? Staffing goes back to the fixed headcount.')) { state.callVolume = null; save(); render(); }
+        return;
       case 'print': return window.print();
       case 'export-shifts': return download('schedule_by_shift.csv', csv(exportRows('shifts')), 'text/csv');
       case 'export-people': return download('schedule_by_person.csv', csv(exportRows('people')), 'text/csv');
@@ -609,6 +801,44 @@
     const w = worker(ui.selected);
     const s = state.settings;
     if (el.id === 'week-start') return setWeek(el.value);
+    if (el.id === 'volume-file') {
+      const file = el.files && el.files[0];
+      if (!file) return;
+      file.text().then((text) => {
+        try {
+          const rows = C.parseCsv(text);
+          if (rows.length < 2) throw new Error('The file has no data rows.');
+          const hi = C.findHeaderRow(rows);
+          const headers = rows[hi];
+          ui.upload = { name: file.name, headers, data: rows.slice(hi + 1), mapping: C.detectColumns(headers), error: '' };
+          if (ui.upload.mapping.datetime < 0 && ui.upload.mapping.date < 0) ui.upload.error = 'Could not find a date or time column. Pick one below.';
+        } catch (err) {
+          ui.upload = { name: file.name, headers: [], data: [], mapping: C.detectColumns([]), error: `Could not read that file: ${err.message}` };
+        }
+        el.value = '';
+        render();
+      });
+      return;
+    }
+    if (el.dataset.map && ui.upload) {
+      const key = el.dataset.map;
+      ui.upload.mapping[key] = key === 'directionValue' || key === 'dateOrder' ? el.value : Number(el.value);
+      if (key === 'direction' && Number(el.value) >= 0 && !ui.upload.mapping.directionValue) ui.upload.mapping.directionValue = 'inbound';
+      ui.upload.error = '';
+      return render();
+    }
+    if (el.dataset.cv) {
+      const key = el.dataset.cv, cv = s.callVolume;
+      if (key === 'enabled') cv.enabled = el.checked;
+      else if (key === 'space') cv.space = el.value;
+      else {
+        const v = Number(el.value);
+        if (!(v >= 0)) return render();
+        cv[key] = key === 'busyThresholdPct' ? v : Math.max(1, Math.round(v));
+        if (cv.minStaff > cv.maxStaff) cv.maxStaff = cv.minStaff;
+      }
+      save(); return render();
+    }
     if (el.id === 'import-file') {
       const file = el.files && el.files[0];
       if (!file) return;
@@ -668,7 +898,11 @@
     if (el.dataset.weight) { const v = Number(el.value); if (v >= 0) { s.weights[el.dataset.weight] = v; save(); } return render(); }
     if (el.dataset.space !== undefined) {
       const sp = s.spaces[Number(el.dataset.space)];
-      if (el.dataset.key === 'name') sp.name = el.value.trim() || sp.name;
+      if (el.dataset.key === 'name') {
+        const old = sp.name;
+        sp.name = el.value.trim() || sp.name;
+        if (s.callVolume.space === old) s.callVolume.space = sp.name;
+      }
       else sp.headcount = Math.max(1, Math.round(Number(el.value)) || 1);
       const names = s.spaces.map((x) => x.name);
       if (new Set(names).size !== names.length) { alert('Each space needs a different name.'); sp.name = `${sp.name} 2`; }
