@@ -48,7 +48,8 @@ jobs:
           sleep 15
           kill -0 $pid && echo "app is running"
           kill $pid
-          hdiutil detach "$mnt"
+          wait $pid || true
+          hdiutil detach "$mnt" || hdiutil detach -force "$mnt"
 
       - uses: actions/upload-artifact@v4
         with:
