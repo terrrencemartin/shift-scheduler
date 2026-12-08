@@ -1,0 +1,56 @@
+{
+  "name": "shift-scheduler",
+  "productName": "Shift Scheduler",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shift Scheduler for Mac. Data stays on this computer.",
+  "author": "Terrence Martin",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --mac dmg --universal"
+  },
+  "build": {
+    "appId": "com.terrencemartin.shiftscheduler",
+    "productName": "Shift Scheduler",
+    "copyright": "Copyright \u00a9 2026 Terrence Martin",
+    "files": [
+      "main.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../web",
+        "to": "web",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "minimumSystemVersion": "11.0"
+    },
+    "dmg": {
+      "title": "Shift Scheduler",
+      "artifactName": "Shift-Scheduler-${version}.dmg"
+    },
+    "publish": null
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/terrrencemartin/shift-scheduler.git"
+  }
+}

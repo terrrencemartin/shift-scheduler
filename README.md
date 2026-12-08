@@ -21,6 +21,7 @@ Replace manual shift scheduling with a tool that:
 shift-scheduler/
 ├── app/           # Streamlit page with the shift-length slider (Python version)
 ├── config/        # Scheduling rules and settings (see config/rules.example.yaml)
+├── desktop/       # Mac app (Electron wrapper around web/); built by .github/workflows/mac-app.yml
 ├── data/
 │   └── sample/    # Fake/anonymized sample data only — never real staff data
 ├── docs/          # Requirements, design notes, decisions
@@ -86,6 +87,31 @@ Web app tests (Node 18+):
 ```bash
 npm test
 ```
+
+## Mac app
+
+The web app is also packaged as a Mac app, **Shift Scheduler**, for Apple Silicon and Intel Macs (macOS 11 or later). It is the same app in its own window with a Dock icon. It works offline, never connects to the internet, and keeps its data on that Mac in `~/Library/Application Support/Shift Scheduler`.
+
+**Get the .dmg.** On GitHub, open **Actions → Build Mac app → Run workflow**. When the run finishes (about 5–10 minutes), download **Shift-Scheduler-mac** from the run's Artifacts and unzip it. Pushing a version tag such as `v1.0.0` also publishes the .dmg on the repo's Releases page.
+
+**Install.** Open the .dmg and drag **Shift Scheduler** into Applications.
+
+**First launch.** The app is not signed with a paid Apple Developer certificate, so macOS blocks it the first time:
+
+1. Open Shift Scheduler. When macOS says it can't verify it, click **Done** (not Move to Trash).
+2. Open **System Settings → Privacy & Security**, scroll to Security, and click **Open Anyway** next to Shift Scheduler. Confirm with your password.
+
+After that it opens normally. If macOS instead says the app "is damaged", run this once in Terminal:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Shift Scheduler.app"
+```
+
+**Sharing between two Macs.** Each Mac keeps its own data. To hand the week's workers and settings to a co-worker, use **Data → Export data** and send them the file; they use **Data → Import data**. Importing replaces what they had.
+
+**Updating.** Build a new .dmg and drag the new app over the old one. Data stays, because it lives outside the app.
+
+**Developing.** `cd desktop && npm install && npm start` runs it from the `web/` folder. `desktop/main.js` is the whole Mac wrapper; the app itself is still `web/`. The icon comes from `node scripts/make_app_icon.js`. Raise `version` in `desktop/package.json` for each new release.
 
 ## Python command line
 
