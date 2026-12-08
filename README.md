@@ -92,7 +92,7 @@ npm test
 
 The web app is also packaged as a Mac app, **Shift Scheduler**, for Apple Silicon and Intel Macs (macOS 11 or later). It is the same app in its own window with a Dock icon. It works offline, never connects to the internet, and keeps its data on that Mac in `~/Library/Application Support/Shift Scheduler`.
 
-**Get the .dmg.** On GitHub, open **Actions → Build Mac app → Run workflow**. When the run finishes (about 5–10 minutes), download **Shift-Scheduler-mac** from the run's Artifacts and unzip it. Pushing a version tag such as `v1.0.0` also publishes the .dmg on the repo's Releases page.
+**Get the .dmg.** On GitHub, open **Actions → Build Mac app → Run workflow**. When the run finishes (about 5–10 minutes), download **Shift-Scheduler-mac** from the run's Artifacts and unzip it. To publish it on the repo's Releases page instead, tick **Publish as a release** when you click Run workflow. It is tagged with the version in `desktop/package.json`, so raise that first for each new release.
 
 **Install.** Open the .dmg and drag **Shift Scheduler** into Applications.
 
