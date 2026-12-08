@@ -36,6 +36,20 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false' # no Apple Developer certificate: ad-hoc signed
         run: npx electron-builder --mac dmg --universal --publish never
 
+      - name: Check the .dmg opens and the app starts
+        run: |
+          dmg=$(ls desktop/release/*.dmg)
+          mnt=$(hdiutil attach "$dmg" -nobrowse | awk -F'\t' '/\/Volumes\//{print $NF}')
+          app="$mnt/Shift Scheduler.app"
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/Shift Scheduler"
+          test -f "$app/Contents/Resources/web/index.html"
+          "$app/Contents/MacOS/Shift Scheduler" & pid=$!
+          sleep 15
+          kill -0 $pid && echo "app is running"
+          kill $pid
+          hdiutil detach "$mnt"
+
       - uses: actions/upload-artifact@v4
         with:
           name: Shift-Scheduler-mac
